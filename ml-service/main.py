@@ -271,6 +271,14 @@ if os.path.isdir(STATIC_DIR):
         app.mount("/categories", StaticFiles(directory=categories_dir), name="categories")
 
 
+@app.get("/logo.jpg")
+def pwa_logo():
+    path = os.path.join(STATIC_DIR, "logo.jpg")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/jpeg")
+    raise HTTPException(status_code=404, detail="Logo not found.")
+
+
 @app.get("/icon.svg")
 def pwa_icon():
     path = os.path.join(STATIC_DIR, "icon.svg")

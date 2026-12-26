@@ -871,7 +871,7 @@ export default function App() {
         <header className="site-header">
           <div className="header-inner">
             <button type="button" className="brand" onClick={() => setTab("home")}>
-              <span className="brand-sq"><Recycle size={18} /></span>
+              <img src="./logo.jpg" alt="WasteAI logo" className="brand-logo-img" />
               <b>WasteAI</b>
             </button>
 
