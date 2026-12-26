@@ -1,0 +1,42 @@
+name: Export ONNX Model
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export-resnet-onnx:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU PyTorch and ONNX tools
+        run: |
+          pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir onnx onnxruntime onnxscript pillow "numpy<2"
+
+      - name: Export resnet50_best_int8.onnx
+        working-directory: ml-service
+        run: |
+          python export_onnx.py
+          ls -lh *.onnx
+
+      - name: Create/update GitHub Release v1.0 with ONNX model
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0 >/dev/null 2>&1; then
+            gh release upload v1.0 ml-service/resnet50_best_int8.onnx --clobber
+          else
+            gh release create v1.0 ml-service/resnet50_best_int8.onnx \
+              --title "ONNX Models v1.0" \
+              --notes "Quantized INT8 ResNet-50 ONNX model exported from ml-service/resnet50_best.pth for Render Free Tier."
+          fi
