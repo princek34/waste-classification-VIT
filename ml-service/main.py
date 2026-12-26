@@ -33,12 +33,16 @@ MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "5"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 ENABLE_TORCH_FALLBACK = os.environ.get("ENABLE_TORCH_FALLBACK", "true").lower() == "true"
 ENABLE_WARMUP = os.environ.get("ENABLE_WARMUP", "false").lower() == "true"
+ENABLE_TTA = os.environ.get("ENABLE_TTA", "true").lower() == "true"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "").strip().rstrip("/")
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "GIF"}
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
+DEFAULT_RESNET_FP32_URL = (
+    "https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best.onnx"
+)
 DEFAULT_RESNET_URL = (
     "https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best_int8.onnx"
 )
@@ -55,11 +59,14 @@ MODEL_META: Dict[str, Dict[str, Any]] = {
     "resnet50": {
         "display_name": "ResNet50",
         "architecture": "CNN (torchvision ResNet50, 224x224)",
-        "onnx_candidates": ["resnet50_best_int8.onnx", "resnet50_best.onnx"],
+        # Prefer exact FP32 ONNX first so prediction accuracy is never degraded by quantization
+        "onnx_candidates": ["resnet50_best.onnx", "resnet50_best_int8.onnx"],
         "pth_file": "resnet50_best.pth",
-        "download_url": os.environ.get("RESNET_MODEL_URL", DEFAULT_RESNET_URL).strip() or DEFAULT_RESNET_URL,
-        "download_sha256": os.environ.get("RESNET_MODEL_SHA256", "").strip().lower(),
-        "download_dest": "resnet50_best_int8.onnx",
+        "download_url": os.environ.get("RESNET_FP32_URL", DEFAULT_RESNET_FP32_URL).strip() or os.environ.get("RESNET_MODEL_URL", DEFAULT_RESNET_URL).strip(),
+        "download_fallback_url": os.environ.get("RESNET_MODEL_URL", DEFAULT_RESNET_URL).strip(),
+        "download_sha256": os.environ.get("RESNET_FP32_SHA256", os.environ.get("RESNET_MODEL_SHA256", "")).strip().lower(),
+        "download_dest": "resnet50_best.onnx",
+        "download_fallback_dest": "resnet50_best_int8.onnx",
         "ensemble_weight": _env_float("RESNET_WEIGHT", 0.9611),
         "temperature": _env_float("RESNET_TEMP", 1.0),
         "test_accuracy": 0.9599,
@@ -69,11 +76,13 @@ MODEL_META: Dict[str, Dict[str, Any]] = {
     "vit": {
         "display_name": "ViT-B/16",
         "architecture": "Transformer (timm vit_base_patch16_224, 224x224)",
-        "onnx_candidates": ["vit_best_int8.onnx", "vit_best.onnx"],
+        "onnx_candidates": ["vit_best.onnx", "vit_best_int8.onnx"],
         "pth_file": "vit_best.pth",
-        "download_url": os.environ.get("VIT_MODEL_URL", "").strip(),
-        "download_sha256": os.environ.get("VIT_MODEL_SHA256", "").strip().lower(),
-        "download_dest": "vit_best_int8.onnx",
+        "download_url": os.environ.get("VIT_FP32_URL", "").strip() or os.environ.get("VIT_MODEL_URL", "").strip(),
+        "download_fallback_url": os.environ.get("VIT_MODEL_URL", "").strip(),
+        "download_sha256": os.environ.get("VIT_FP32_SHA256", os.environ.get("VIT_MODEL_SHA256", "")).strip().lower(),
+        "download_dest": "vit_best.onnx",
+        "download_fallback_dest": "vit_best_int8.onnx",
         "ensemble_weight": _env_float("VIT_WEIGHT", 0.9531),
         "temperature": _env_float("VIT_TEMP", 1.0),
         "test_accuracy": 0.9518,
@@ -130,9 +139,20 @@ def _load_onnx(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
             onnx_path = _maybe_download(meta["download_url"], dest, meta.get("download_sha256", ""))
         except Exception as exc:
-            LOAD_ERRORS[name] = f"download_failed: {exc}"
-            logger.error("Failed downloading %s ONNX model: %s", name, exc)
-            return None
+            fallback_url = meta.get("download_fallback_url", "")
+            if fallback_url and fallback_url != meta["download_url"]:
+                logger.warning("Primary %s download failed (%s); trying fallback %s", name, exc, fallback_url)
+                try:
+                    fb_dest = os.path.join(BASE_DIR, meta["download_fallback_dest"])
+                    onnx_path = _maybe_download(fallback_url, fb_dest, "")
+                except Exception as fb_exc:
+                    LOAD_ERRORS[name] = f"download_failed: {fb_exc}"
+                    logger.error("Fallback download failed for %s: %s", name, fb_exc)
+                    return None
+            else:
+                LOAD_ERRORS[name] = f"download_failed: {exc}"
+                logger.error("Failed downloading %s ONNX model: %s", name, exc)
+                return None
     if not onnx_path:
         return None
     try:
@@ -144,6 +164,7 @@ def _load_onnx(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             IMAGENET_STD,
             image_size=224,
             temperature=meta["temperature"],
+            enable_tta=ENABLE_TTA,
         )
         if ENABLE_WARMUP:
             runner.warmup()
@@ -312,6 +333,7 @@ def _run_inference(img: Image.Image) -> Dict[str, Any]:
         "ensemble": ensemble,
         "agree": ensemble["agree"],
         "single_model": ensemble["single_model"],
+        "tta_enabled": ENABLE_TTA,
         "models_used": ensemble["models_used"],
         "method": ensemble["method"],
     }
@@ -351,6 +373,7 @@ def health():
         "quantized": {k: v["quantized"] for k, v in MODELS.items()},
         "model_sizes_mb": {k: v["model_size_mb"] for k, v in MODELS.items()},
         "ensemble_active": len(MODELS) >= 2,
+        "tta_enabled": ENABLE_TTA,
         "classes": CLASSES,
         "load_errors": LOAD_ERRORS,
     }

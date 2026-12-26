@@ -1,10 +1,16 @@
 name: Export ONNX Models
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "ml-service/export_onnx.py"
+      - "ml-service/resnet50_best.pth"
+      - ".github/workflows/export-onnx.yml"
   workflow_dispatch:
     inputs:
       vit_pth_url:
-        description: "Optional direct download URL for vit_best.pth to export dual-model ViT INT8 ONNX"
+        description: "Optional direct download URL for vit_best.pth to export dual-model ViT ONNX"
         required: false
         type: string
 
@@ -37,18 +43,21 @@ jobs:
           python -c "import os, urllib.request; urllib.request.urlretrieve(os.environ['VIT_PTH_URL'], 'vit_best.pth')"
           ls -lh vit_best.pth
 
-      - name: Export INT8 ONNX models & parity manifest
+      - name: Export exact FP32 + INT8 fallback ONNX models & verify parity
         working-directory: ml-service
         run: |
-          python export_onnx.py --cleanup-fp32
+          python export_onnx.py
           ls -lh *.onnx model_manifest.json
           cat model_manifest.json
 
-      - name: Upload ONNX models & manifest to GitHub Release v1.0
+      - name: Upload exact FP32 + INT8 ONNX models & manifest to GitHub Release v1.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ASSETS="ml-service/resnet50_best_int8.onnx ml-service/model_manifest.json"
+          ASSETS="ml-service/resnet50_best.onnx ml-service/resnet50_best_int8.onnx ml-service/model_manifest.json"
+          if [ -f ml-service/vit_best.onnx ]; then
+            ASSETS="$ASSETS ml-service/vit_best.onnx"
+          fi
           if [ -f ml-service/vit_best_int8.onnx ]; then
             ASSETS="$ASSETS ml-service/vit_best_int8.onnx"
           fi
@@ -57,5 +66,5 @@ jobs:
           else
             gh release create v1.0 $ASSETS \
               --title "ONNX Models v1.0" \
-              --notes "Quantized INT8 ONNX models (ResNet-50 and optional ViT-B/16) with parity checks and SHA-256 manifest."
+              --notes "Exact FP32 ONNX (recommended, zero accuracy drop) + INT8 fallback models with multi-probe parity manifest."
           fi

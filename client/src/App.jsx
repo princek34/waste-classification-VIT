@@ -426,7 +426,7 @@ export default function App() {
     setData(null);
     setFbState("idle");
     try {
-      const compressed = await compressImageFile(f, 512, 0.9);
+      const compressed = await compressImageFile(f, 640, 0.95);
       setPreview((prev) => {
         if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
         return URL.createObjectURL(compressed);
@@ -733,7 +733,7 @@ export default function App() {
                   ) : (
                     <>
                       <CheckCircle2 size={13} />
-                      {NAMES[data.results[0]?.model] || data.results[0]?.model} · {data.results[0]?.quantized ? "INT8 ONNX" : data.results[0]?.runtime || "cpu"}
+                      {NAMES[data.results[0]?.model] || data.results[0]?.model} · {data.results[0]?.quantized ? "INT8 ONNX" : "FP32 Exact"}
                     </>
                   )}
                 </span>
@@ -829,7 +829,7 @@ export default function App() {
                       {typeof final.weights_used?.[m.model] === "number" ? ` · ${(final.weights_used[m.model] * 100).toFixed(1)}% weight` : ""}
                     </p>
                   </div>
-                  <span className="badge neutral">{m.quantized ? "INT8 ONNX" : m.runtime || "cpu"}</span>
+                  <span className="badge neutral">{m.quantized ? "INT8 ONNX" : "FP32 Exact"}</span>
                 </div>
                 <div className="model-pred-line">
                   <span className="model-pred-label" style={{ color: COLORS[m.label] }}>{m.label}</span>
@@ -1017,7 +1017,7 @@ export default function App() {
               <div className="notice info">
                 <Sparkles size={15} style={{ flexShrink: 0, color: "var(--forest)" }} />
                 <span>
-                  Running <strong>{NAMES[loadedModels[0]] || loadedModels[0]}</strong> INT8 ONNX. Set <code>VIT_MODEL_URL</code> on the ML service to activate dual-model weighted soft-voting automatically.
+                  Running <strong>{NAMES[loadedModels[0]] || loadedModels[0]}</strong> with horizontal-flip TTA (prefers exact FP32 ONNX). Set <code>VIT_MODEL_URL</code> on the ML service to activate dual-model weighted soft-voting automatically.
                 </span>
               </div>
             )}
@@ -1372,7 +1372,7 @@ export default function App() {
                       </p>
                     </div>
                     <span className={`badge ${m.loaded ? "ok" : "neutral"}`}>
-                      {m.loaded ? `Live · ${m.quantized ? "INT8 ONNX" : m.runtime}` : "Standby"}
+                      {m.loaded ? `Live · ${m.quantized ? "INT8 ONNX" : "FP32 Exact"}` : "Standby"}
                     </span>
                   </div>
 

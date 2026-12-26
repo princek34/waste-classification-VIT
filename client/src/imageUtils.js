@@ -2,7 +2,7 @@
  * Resizes image client-side to max 512px JPEG before uploading.
  * Composites transparent PNG/WebP images onto a white background so alpha never turns black.
  */
-export async function compressImageFile(file, maxDim = 512, quality = 0.9) {
+export async function compressImageFile(file, maxDim = 640, quality = 0.95) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
