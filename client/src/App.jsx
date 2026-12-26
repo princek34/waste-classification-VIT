@@ -1,16 +1,16 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid,
-  PieChart, Pie, Cell, AreaChart, Area, RadarChart, Radar, PolarGrid, PolarAngleAxis,
 } from "recharts";
 import {
   ScanLine, LayoutDashboard, History, Cpu, ImagePlus, Trash2, Recycle, Sparkles,
-  CheckCircle2, AlertTriangle, Activity, Layers, Target, Wand2, Camera,
+  CheckCircle2, AlertTriangle, Wand2, Camera,
   Download, ThumbsUp, ThumbsDown, Scale, Search, ShieldCheck, ArrowRight, X,
   Zap,
 } from "lucide-react";
 import { compressImageFile } from "./imageUtils.js";
 import CameraModal from "./CameraModal.jsx";
+import DashboardView from "./DashboardView.jsx";
 
 const API = (
   import.meta.env.VITE_API_BASE_URL ||
@@ -248,17 +248,6 @@ function GaugeRing({ value, color }) {
   );
 }
 
-const KpiCard = ({ icon: I, color, label, children, hint }) => (
-  <div className="card kpi-card">
-    <div className="kpi-top">
-      <span className="kpi-label">{label}</span>
-      <span className="kpi-icon" style={{ background: `${color}18`, color }}><I size={18} /></span>
-    </div>
-    <div className="kpi-val">{children}</div>
-    <div className="kpi-hint">{hint}</div>
-  </div>
-);
-
 export default function App() {
   const isEmbed = useMemo(() => new URLSearchParams(window.location.search).get("embed") === "true", []);
   const [tab, setTab] = useState("home"); // home | dashboard | history | models
@@ -278,7 +267,6 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("waking");
   const [backendMode, setBackendMode] = useState("detecting");
-  const [dbConnected, setDbConnected] = useState(true);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [fbState, setFbState] = useState("idle");
   const [actualLabel, setActualLabel] = useState("other");
@@ -347,13 +335,11 @@ export default function App() {
           const hj = await healthRes.json();
           if (typeof hj.dbConnected === "boolean" && active) {
             setBackendMode("express");
-            setDbConnected(hj.dbConnected);
             const ok = await refreshExpress();
             try {
               const wRes = await fetch(`${API}/wake`);
               if (wRes.ok && active) {
                 const w = await wRes.json();
-                setDbConnected(Boolean(w.dbConnected));
                 setMlInfo(w.ml || null);
                 setStatus(w.mlConnected && w.ml?.models?.length > 0 && ok ? "online" : "degraded");
                 if (w.mlConnected) {
@@ -377,7 +363,6 @@ export default function App() {
           const mj = await mlRes.json();
           if (Array.isArray(mj.models) && active) {
             setBackendMode("ml-direct");
-            setDbConnected(false);
             setMlInfo(mj);
             refreshLocal();
             const bRes = await fetch("/benchmark").catch(() => null);
@@ -595,15 +580,6 @@ export default function App() {
         }))
       : DEFAULT_RECENT_PREVIEW;
 
-  const totalCount = stats?.total || 0;
-  const pieData = CLASSES.map((c) => ({ name: c, value: stats?.classCounts?.[c] || 0 }));
-  const hasPieData = pieData.some((d) => d.value > 0);
-  const topClass = totalCount
-    ? Object.entries(stats?.classCounts || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || "-"
-    : "-";
-  const activeConfBars = ["ensemble", "resnet50", "vit"]
-    .filter((k) => typeof stats?.avgConf?.[k] === "number")
-    .map((k) => ({ name: NAMES[k] || k, key: k, value: +(stats.avgConf[k] * 100).toFixed(1) }));
   const loadedModels =
     mlInfo?.models ||
     Object.entries(bench?.models || {}).filter(([, m]) => m.loaded).map(([k]) => k);
@@ -1014,7 +990,7 @@ export default function App() {
             {status === "degraded" && (
               <div className="notice warn">
                 <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-                <span>Partial connection — waiting for ML model{!dbConnected && backendMode === "express" ? " and MongoDB" : ""}.</span>
+                <span>Partial connection — waiting for ML model service.</span>
               </div>
             )}
             {status === "online" && loadedModels.length === 1 && (
@@ -1114,154 +1090,17 @@ export default function App() {
 
       {/* DASHBOARD VIEW */}
       {!isEmbed && tab === "dashboard" && (
-        <>
-          <div className="page-banner">
-            <div className="page-banner-inner">
-              <div>
-                <div className="banner-eyebrow">Live Telemetry</div>
-                <h1>Analytics Dashboard</h1>
-                <p>Real-time class distribution, ensemble agreement, confidence averages, and human tester accuracy.</p>
-              </div>
-              <div className="banner-chips">
-                <span className="dark-chip"><ShieldCheck size={13} />{backendMode === "ml-direct" ? "Browser History" : "MongoDB Sync"}</span>
-                <button type="button" className="eco-btn mint sm" onClick={() => goToSection("scanner")}>
-                  <Camera size={14} /> New Scan
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <main className="section compact">
-            <div className="grid-4">
-              <KpiCard icon={Activity} color="#16a34a" label="Total Scans" hint={backendMode === "ml-direct" ? "Saved in browser" : "Aggregated in MongoDB"}>
-                <Count to={totalCount} />
-              </KpiCard>
-              <KpiCard icon={Target} color="#2563eb" label="Ensemble Agreement" hint={`${stats?.dualModelCount || 0} dual-model scans`}>
-                {typeof stats?.agreeRate === "number" ? <Count to={stats.agreeRate * 100} suffix="%" /> : "N/A"}
-              </KpiCard>
-              <KpiCard icon={CheckCircle2} color="#14633a" label="Tester Accuracy" hint={`${stats?.feedbackTotal || 0} feedback ratings`}>
-                {stats?.feedbackTotal ? <Count to={stats.feedbackCorrectRate * 100} suffix="%" /> : "—"}
-              </KpiCard>
-              <KpiCard icon={Layers} color={COLORS[topClass] || "#2563eb"} label="Top Category" hint="Most detected class">
-                <span style={{ textTransform: "capitalize" }}>{topClass}</span>
-              </KpiCard>
-            </div>
-
-            <div className="grid-2">
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Class Distribution</h3>
-                    <p className="card-sub">Share of final ensemble verdicts across waste streams</p>
-                  </div>
-                </div>
-                {hasPieData ? (
-                  <div style={{ height: 270 }}>
-                    <ResponsiveContainer>
-                      <PieChart>
-                        <Pie data={pieData} dataKey="value" innerRadius={64} outerRadius={100} paddingAngle={4} stroke="none">
-                          {CLASSES.map((c) => <Cell key={c} fill={COLORS[c]} />)}
-                        </Pie>
-                        <Tooltip contentStyle={tooltipStyle} />
-                        <Legend />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <div className="empty-state">
-                    <div className="empty-icon"><Layers size={22} /></div>
-                    <b>No scans recorded yet</b>
-                    <p>Classify an item to populate your analytics charts.</p>
-                    <button type="button" className="eco-btn mint sm" onClick={() => goToSection("scanner")}>Open Scanner</button>
-                  </div>
-                )}
-              </div>
-
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Average Confidence</h3>
-                    <p className="card-sub">Mean softmax confidence per active model</p>
-                  </div>
-                </div>
-                {activeConfBars.length > 0 ? (
-                  <div style={{ height: 270 }}>
-                    <ResponsiveContainer>
-                      <BarChart data={activeConfBars}>
-                        <CartesianGrid stroke="rgba(13,59,38,0.08)" strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="name" stroke="#65786d" tickLine={false} axisLine={false} />
-                        <YAxis stroke="#65786d" domain={[0, 100]} unit="%" tickLine={false} axisLine={false} />
-                        <Tooltip contentStyle={tooltipStyle} />
-                        <Bar dataKey="value" radius={[8, 8, 0, 0]} maxBarSize={68}>
-                          {activeConfBars.map((b) => <Cell key={b.key} fill={MC[b.key] || "#14633a"} />)}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <div className="empty-state">
-                    <div className="empty-icon"><Activity size={22} /></div>
-                    <b>Awaiting scan data</b>
-                    <p>Confidence stats appear after your first classification.</p>
-                  </div>
-                )}
-              </div>
-
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>7-Day Activity</h3>
-                    <p className="card-sub">Daily scan volume (UTC calendar days)</p>
-                  </div>
-                </div>
-                <div style={{ height: 270 }}>
-                  <ResponsiveContainer>
-                    <AreaChart data={stats?.timeline || []}>
-                      <defs>
-                        <linearGradient id="ecoArea" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#16a34a" stopOpacity={0.35} />
-                          <stop offset="100%" stopColor="#16a34a" stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid stroke="rgba(13,59,38,0.08)" strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="date" stroke="#65786d" tickLine={false} axisLine={false} />
-                      <YAxis stroke="#65786d" allowDecimals={false} tickLine={false} axisLine={false} />
-                      <Tooltip contentStyle={tooltipStyle} />
-                      <Area type="monotone" dataKey="count" stroke="#16a34a" strokeWidth={2.5} fill="url(#ecoArea)" />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <h3>Per-Class F1 Radar</h3>
-                    <p className="card-sub">Reference evaluation on {bench?.test_split_size || 1473} test images</p>
-                  </div>
-                </div>
-                <div style={{ height: 270 }}>
-                  <ResponsiveContainer>
-                    <RadarChart
-                      data={CLASSES.map((c, i) => ({
-                        c,
-                        ResNet50: bench?.models?.resnet50?.per_class_f1?.[i] || 0,
-                        "ViT-B/16": bench?.models?.vit?.per_class_f1?.[i] || 0,
-                      }))}
-                    >
-                      <PolarGrid stroke="rgba(13,59,38,0.12)" />
-                      <PolarAngleAxis dataKey="c" stroke="#65786d" />
-                      <Radar dataKey="ResNet50" stroke={MC.resnet50} fill={MC.resnet50} fillOpacity={0.28} />
-                      <Radar dataKey="ViT-B/16" stroke={MC.vit} fill={MC.vit} fillOpacity={0.22} />
-                      <Legend />
-                      <Tooltip contentStyle={tooltipStyle} />
-                    </RadarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </div>
-          </main>
-        </>
+        <DashboardView
+          history={history}
+          stats={stats}
+          bench={bench}
+          backendMode={backendMode}
+          finalOf={finalOf}
+          onRefresh={refresh}
+          onNewScan={() => goToSection("scanner")}
+          onOpenHistory={() => setTab("history")}
+          onOpenModels={() => setTab("models")}
+        />
       )}
 
       {/* HISTORY VIEW */}
