@@ -29,11 +29,15 @@ ENABLE_TORCH_FALLBACK = os.environ.get("ENABLE_TORCH_FALLBACK", "true").lower() 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
+DEFAULT_RESNET_URL = (
+    "https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best_int8.onnx"
+)
+
 MODEL_META = {
     "resnet50": {
         "onnx_candidates": ["resnet50_best_int8.onnx", "resnet50_best.onnx"],
         "pth_file": "resnet50_best.pth",
-        "download_url": os.environ.get("RESNET_MODEL_URL", "").strip(),
+        "download_url": os.environ.get("RESNET_MODEL_URL", DEFAULT_RESNET_URL).strip() or DEFAULT_RESNET_URL,
         "download_dest": "resnet50_best_int8.onnx",
         "test_accuracy": 0.9599,
         "test_macro_f1": 0.9611,
@@ -51,6 +55,7 @@ MODEL_META = {
 }
 
 MODELS: Dict[str, Dict[str, Any]] = {}
+LOAD_ERRORS: Dict[str, str] = {}
 
 
 def _maybe_download(url: str, dest_path: str) -> Optional[str]:
@@ -60,8 +65,15 @@ def _maybe_download(url: str, dest_path: str) -> Optional[str]:
         return dest_path
     tmp = dest_path + ".part"
     logger.info("Downloading model from %s -> %s", url, dest_path)
-    urllib.request.urlretrieve(url, tmp)
+    req = urllib.request.Request(url, headers={"User-Agent": "waste-classifier-ml/2.0"})
+    with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as out:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
     os.replace(tmp, dest_path)
+    logger.info("Downloaded %s (%.2f MB)", dest_path, os.path.getsize(dest_path) / (1024 * 1024))
     return dest_path
 
 
@@ -73,6 +85,7 @@ def _load_onnx(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
             onnx_path = _maybe_download(meta["download_url"], dest)
         except Exception as exc:
+            LOAD_ERRORS[name] = f"download_failed: {exc}"
             logger.error("Failed downloading %s ONNX model: %s", name, exc)
             return None
     if not onnx_path:
@@ -89,6 +102,7 @@ def _load_onnx(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             **meta,
         }
     except Exception as exc:
+        LOAD_ERRORS[name] = f"load_failed: {exc}"
         logger.warning("Could not load ONNX model %s: %s", name, exc)
         return None
 
@@ -189,6 +203,7 @@ def health():
         "models": list(MODELS.keys()),
         "runtimes": {k: v["runtime"] for k, v in MODELS.items()},
         "classes": CLASSES,
+        "load_errors": LOAD_ERRORS,
     }
 
 

@@ -16,14 +16,14 @@ RUN pip install --root-user-action=ignore --upgrade pip && \
 COPY classes.json main.py onnx_runner.py ./
 COPY static/ ./static/
 
-# Optional build-time download of quantized ONNX models
-ARG RESNET_MODEL_URL=""
+# Pre-download quantized ResNet-50 ONNX (22.6 MB) into the image for instant startup
+ARG RESNET_MODEL_URL="https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best_int8.onnx"
 ARG VIT_MODEL_URL=""
 RUN if [ -n "$RESNET_MODEL_URL" ]; then \
-      python -c "import urllib.request; urllib.request.urlretrieve('$RESNET_MODEL_URL', '/app/resnet50_best_int8.onnx')"; \
+      python -c "import urllib.request; req=urllib.request.Request('$RESNET_MODEL_URL', headers={'User-Agent':'docker-build'}); open('/app/resnet50_best_int8.onnx','wb').write(urllib.request.urlopen(req, timeout=120).read())"; \
     fi && \
     if [ -n "$VIT_MODEL_URL" ]; then \
-      python -c "import urllib.request; urllib.request.urlretrieve('$VIT_MODEL_URL', '/app/vit_best_int8.onnx')"; \
+      python -c "import urllib.request; req=urllib.request.Request('$VIT_MODEL_URL', headers={'User-Agent':'docker-build'}); open('/app/vit_best_int8.onnx','wb').write(urllib.request.urlopen(req, timeout=120).read())"; \
     fi
 
 RUN useradd --create-home appuser && chown -R appuser:appuser /app
