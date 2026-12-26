@@ -13,18 +13,31 @@ COPY requirements-api.txt .
 RUN pip install --root-user-action=ignore --upgrade pip && \
     pip install --root-user-action=ignore -r requirements-api.txt
 
-COPY classes.json main.py onnx_runner.py ./
+COPY classes.json ensemble.py main.py onnx_runner.py ./
 COPY static/ ./static/
 
-# Pre-download quantized ResNet-50 ONNX (22.6 MB) into the image for instant startup
+# Optional build-time download & SHA-256 verification for ResNet-50 and ViT INT8 ONNX models
 ARG RESNET_MODEL_URL="https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best_int8.onnx"
+ARG RESNET_MODEL_SHA256=""
 ARG VIT_MODEL_URL=""
-RUN if [ -n "$RESNET_MODEL_URL" ]; then \
-      python -c "import urllib.request; req=urllib.request.Request('$RESNET_MODEL_URL', headers={'User-Agent':'docker-build'}); open('/app/resnet50_best_int8.onnx','wb').write(urllib.request.urlopen(req, timeout=120).read())"; \
-    fi && \
-    if [ -n "$VIT_MODEL_URL" ]; then \
-      python -c "import urllib.request; req=urllib.request.Request('$VIT_MODEL_URL', headers={'User-Agent':'docker-build'}); open('/app/vit_best_int8.onnx','wb').write(urllib.request.urlopen(req, timeout=120).read())"; \
-    fi
+ARG VIT_MODEL_SHA256=""
+
+RUN RESNET_URL="$RESNET_MODEL_URL" RESNET_SHA="$RESNET_MODEL_SHA256" \
+    VIT_URL="$VIT_MODEL_URL" VIT_SHA="$VIT_MODEL_SHA256" \
+    python -c "import hashlib, os, urllib.request
+def fetch(url, dest, sha):
+    if not url:
+        return
+    req = urllib.request.Request(url, headers={'User-Agent': 'docker-build'})
+    data = urllib.request.urlopen(req, timeout=180).read()
+    if sha:
+        actual = hashlib.sha256(data).hexdigest().lower()
+        assert actual == sha.lower(), f'SHA-256 mismatch for {dest}: {actual} != {sha}'
+    with open(dest, 'wb') as f:
+        f.write(data)
+    print(f'Downloaded {dest} ({len(data)/1048576:.2f} MB)')
+fetch(os.environ.get('RESNET_URL', ''), '/app/resnet50_best_int8.onnx', os.environ.get('RESNET_SHA', ''))
+fetch(os.environ.get('VIT_URL', ''), '/app/vit_best_int8.onnx', os.environ.get('VIT_SHA', ''))"
 
 RUN useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser

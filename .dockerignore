@@ -1,0 +1,15 @@
+.git
+.github
+.vscode
+ml-service
+node_modules
+client/node_modules
+client/dist
+server/node_modules
+server/public
+*.pth
+*.onnx
+.env
+.env.*
+server/.env
+client/.env

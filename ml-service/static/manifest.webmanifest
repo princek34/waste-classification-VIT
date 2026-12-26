@@ -1,7 +1,7 @@
 {
-  "name": "Waste Classifier AI",
+  "name": "Waste Classifier — ResNet50 & ViT",
   "short_name": "WasteAI",
-  "description": "AI waste classifier for e-waste, metal, organic, and plastic.",
+  "description": "AI waste classifier for e-waste, metal, organic, and plastic with camera scan and analytics dashboard.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,6 +9,11 @@
   "background_color": "#dfe8dc",
   "theme_color": "#1f6b45",
   "icons": [
-    { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
   ]
 }

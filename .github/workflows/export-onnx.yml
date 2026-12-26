@@ -1,13 +1,18 @@
-name: Export ONNX Model
+name: Export ONNX Models
 
 on:
   workflow_dispatch:
+    inputs:
+      vit_pth_url:
+        description: "Optional direct download URL for vit_best.pth to export dual-model ViT INT8 ONNX"
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  export-resnet-onnx:
+  export-onnx:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,25 +23,39 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install CPU PyTorch and ONNX tools
+      - name: Install CPU PyTorch, timm, and ONNX tools
         run: |
           pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install --no-cache-dir onnx onnxruntime onnxscript pillow "numpy<2"
+          pip install --no-cache-dir timm onnx onnxruntime onnxscript pillow "numpy<2"
 
-      - name: Export resnet50_best_int8.onnx
+      - name: Download optional vit_best.pth
+        if: ${{ inputs.vit_pth_url != '' }}
+        working-directory: ml-service
+        env:
+          VIT_PTH_URL: ${{ inputs.vit_pth_url }}
+        run: |
+          python -c "import os, urllib.request; urllib.request.urlretrieve(os.environ['VIT_PTH_URL'], 'vit_best.pth')"
+          ls -lh vit_best.pth
+
+      - name: Export INT8 ONNX models & parity manifest
         working-directory: ml-service
         run: |
-          python export_onnx.py
-          ls -lh *.onnx
+          python export_onnx.py --cleanup-fp32
+          ls -lh *.onnx model_manifest.json
+          cat model_manifest.json
 
-      - name: Create/update GitHub Release v1.0 with ONNX model
+      - name: Upload ONNX models & manifest to GitHub Release v1.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ASSETS="ml-service/resnet50_best_int8.onnx ml-service/model_manifest.json"
+          if [ -f ml-service/vit_best_int8.onnx ]; then
+            ASSETS="$ASSETS ml-service/vit_best_int8.onnx"
+          fi
           if gh release view v1.0 >/dev/null 2>&1; then
-            gh release upload v1.0 ml-service/resnet50_best_int8.onnx --clobber
+            gh release upload v1.0 $ASSETS --clobber
           else
-            gh release create v1.0 ml-service/resnet50_best_int8.onnx \
+            gh release create v1.0 $ASSETS \
               --title "ONNX Models v1.0" \
-              --notes "Quantized INT8 ResNet-50 ONNX model exported from ml-service/resnet50_best.pth for Render Free Tier."
+              --notes "Quantized INT8 ONNX models (ResNet-50 and optional ViT-B/16) with parity checks and SHA-256 manifest."
           fi

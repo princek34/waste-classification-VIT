@@ -1,5 +1,5 @@
 services:
-  # 1. Lean FastAPI + ONNX Runtime ML Service (fits Render Free Tier 512 MB RAM)
+  # 1. Lean FastAPI + ONNX Runtime ML Service (supports ResNet-50 + ViT dual-model ensemble)
   - type: web
     name: waste-classifier-ml
     runtime: docker
@@ -15,28 +15,46 @@ services:
       - key: MAX_UPLOAD_MB
         value: "5"
       - key: RESNET_MODEL_URL
-        sync: false # Direct URL to resnet50_best_int8.onnx (Hugging Face Hub or GitHub Release)
+        sync: false # Direct URL to resnet50_best_int8.onnx (GitHub Release v1.0 or Hugging Face)
+      - key: RESNET_MODEL_SHA256
+        sync: false # Optional SHA-256 digest from model_manifest.json
       - key: VIT_MODEL_URL
-        sync: false # Optional: direct URL to vit_best_int8.onnx
+        sync: false # Direct URL to vit_best_int8.onnx to enable dual-model weighted soft-voting
+      - key: VIT_MODEL_SHA256
+        sync: false # Optional SHA-256 digest from model_manifest.json
+      - key: RESNET_WEIGHT
+        value: "0.9611"
+      - key: VIT_WEIGHT
+        value: "0.9531"
+      - key: RESNET_TEMP
+        value: "1.0"
+      - key: VIT_TEMP
+        value: "1.0"
+      - key: FRONTEND_URL
+        sync: false # Set to https://<waste-classifier-web>.onrender.com (for dashboard link on ML root page)
       - key: ALLOWED_ORIGINS
-        sync: false # Optional: comma-separated allowed origins
+        sync: false # Optional: restrict to https://<waste-classifier-web>.onrender.com
 
-  # 2. Express 5 + MongoDB Atlas API Server
+  # 2. Unified Web App: Full React 19 PWA Dashboard + Express 5 API + MongoDB Atlas (single URL!)
   - type: web
-    name: waste-classifier-api
+    name: waste-classifier-web
     runtime: docker
-    rootDir: server
+    rootDir: .
     dockerfilePath: Dockerfile
     plan: free
     region: singapore
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      - key: NODE_ENV
+        value: production
       - key: MONGO_URI
         sync: false # Rotate your MongoDB Atlas password first, then set here!
       - key: ML_URL
         sync: false # Set to https://<waste-classifier-ml>.onrender.com
+      - key: ADMIN_API_KEY
+        generateValue: true # Protects DELETE /api/history in production
       - key: ALLOWED_ORIGINS
-        sync: false # Set to https://<your-pwa>.vercel.app,https://<your-portfolio>.com
+        sync: false # Optional: add your portfolio domain if embedding externally
       - key: RATE_LIMIT_PER_MIN
-        value: "40"
+        value: "60"

@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import logging
@@ -6,11 +7,14 @@ import time
 import urllib.request
 from typing import Any, Dict, Optional
 
+import anyio
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
+
+from ensemble import compute_ensemble, preprocess_pil_image, softmax
 
 Image.MAX_IMAGE_PIXELS = 25_000_000
 
@@ -21,11 +25,17 @@ logging.basicConfig(
 logger = logging.getLogger("ml-service")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CLASSES = json.load(open(os.path.join(BASE_DIR, "classes.json"), encoding="utf-8"))
+with open(os.path.join(BASE_DIR, "classes.json"), encoding="utf-8") as f:
+    CLASSES = json.load(f)
 N = len(CLASSES)
 
-MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "5")) * 1024 * 1024
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "5"))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 ENABLE_TORCH_FALLBACK = os.environ.get("ENABLE_TORCH_FALLBACK", "true").lower() == "true"
+ENABLE_WARMUP = os.environ.get("ENABLE_WARMUP", "false").lower() == "true"
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "").strip().rstrip("/")
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "GIF"}
+
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
@@ -33,21 +43,39 @@ DEFAULT_RESNET_URL = (
     "https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best_int8.onnx"
 )
 
-MODEL_META = {
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
+
+
+MODEL_META: Dict[str, Dict[str, Any]] = {
     "resnet50": {
+        "display_name": "ResNet50",
+        "architecture": "CNN (torchvision ResNet50, 224x224)",
         "onnx_candidates": ["resnet50_best_int8.onnx", "resnet50_best.onnx"],
         "pth_file": "resnet50_best.pth",
         "download_url": os.environ.get("RESNET_MODEL_URL", DEFAULT_RESNET_URL).strip() or DEFAULT_RESNET_URL,
+        "download_sha256": os.environ.get("RESNET_MODEL_SHA256", "").strip().lower(),
         "download_dest": "resnet50_best_int8.onnx",
+        "ensemble_weight": _env_float("RESNET_WEIGHT", 0.9611),
+        "temperature": _env_float("RESNET_TEMP", 1.0),
         "test_accuracy": 0.9599,
         "test_macro_f1": 0.9611,
         "per_class_f1": [0.9779, 0.9568, 0.9661, 0.9436],
     },
     "vit": {
+        "display_name": "ViT-B/16",
+        "architecture": "Transformer (timm vit_base_patch16_224, 224x224)",
         "onnx_candidates": ["vit_best_int8.onnx", "vit_best.onnx"],
         "pth_file": "vit_best.pth",
         "download_url": os.environ.get("VIT_MODEL_URL", "").strip(),
+        "download_sha256": os.environ.get("VIT_MODEL_SHA256", "").strip().lower(),
         "download_dest": "vit_best_int8.onnx",
+        "ensemble_weight": _env_float("VIT_WEIGHT", 0.9531),
+        "temperature": _env_float("VIT_TEMP", 1.0),
         "test_accuracy": 0.9518,
         "test_macro_f1": 0.9531,
         "per_class_f1": [0.9755, 0.9415, 0.9631, 0.9321],
@@ -58,20 +86,37 @@ MODELS: Dict[str, Dict[str, Any]] = {}
 LOAD_ERRORS: Dict[str, str] = {}
 
 
-def _maybe_download(url: str, dest_path: str) -> Optional[str]:
+def _verify_sha256(path: str, expected: str) -> None:
+    if not expected:
+        return
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != expected:
+        os.remove(path)
+        raise ValueError(f"SHA-256 mismatch for {os.path.basename(path)}: expected {expected}, got {actual}")
+
+
+def _maybe_download(url: str, dest_path: str, expected_sha256: str = "") -> Optional[str]:
     if not url:
         return None
+    if not (url.startswith("https://") or url.startswith("http://")):
+        raise ValueError(f"Unsupported model URL scheme: {url}")
     if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
         return dest_path
     tmp = dest_path + ".part"
     logger.info("Downloading model from %s -> %s", url, dest_path)
-    req = urllib.request.Request(url, headers={"User-Agent": "waste-classifier-ml/2.0"})
-    with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as out:
+    req = urllib.request.Request(url, headers={"User-Agent": "waste-classifier-ml/2.1"})
+    with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
         while True:
             chunk = resp.read(1024 * 1024)
             if not chunk:
                 break
             out.write(chunk)
+    if expected_sha256:
+        _verify_sha256(tmp, expected_sha256)
     os.replace(tmp, dest_path)
     logger.info("Downloaded %s (%.2f MB)", dest_path, os.path.getsize(dest_path) / (1024 * 1024))
     return dest_path
@@ -83,7 +128,7 @@ def _load_onnx(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not onnx_path and meta["download_url"]:
         dest = os.path.join(BASE_DIR, meta["download_dest"])
         try:
-            onnx_path = _maybe_download(meta["download_url"], dest)
+            onnx_path = _maybe_download(meta["download_url"], dest, meta.get("download_sha256", ""))
         except Exception as exc:
             LOAD_ERRORS[name] = f"download_failed: {exc}"
             logger.error("Failed downloading %s ONNX model: %s", name, exc)
@@ -93,12 +138,28 @@ def _load_onnx(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     try:
         from onnx_runner import OnnxModelWrapper
 
-        runner = OnnxModelWrapper(onnx_path, IMAGENET_MEAN, IMAGENET_STD, image_size=224)
-        logger.info("Loaded %s via ONNX Runtime (%s, %.2f MB)", name, os.path.basename(onnx_path), runner.model_size_mb)
+        runner = OnnxModelWrapper(
+            onnx_path,
+            IMAGENET_MEAN,
+            IMAGENET_STD,
+            image_size=224,
+            temperature=meta["temperature"],
+        )
+        if ENABLE_WARMUP:
+            runner.warmup()
+        logger.info(
+            "Loaded %s via ONNX Runtime (%s, %.2f MB, quantized=%s)",
+            name,
+            os.path.basename(onnx_path),
+            runner.model_size_mb,
+            runner.quantized,
+        )
         return {
             "runtime": "onnxruntime",
+            "quantized": runner.quantized,
             "runner": runner,
             "model_size_mb": runner.model_size_mb,
+            "metrics_source": "fp32_validation_reference" if runner.quantized else "fp32_validation",
             **meta,
         }
     except Exception as exc:
@@ -132,7 +193,6 @@ def _load_pytorch(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
         pre = transforms.Compose(
             [
-                transforms.Resize((224, 224)),
                 transforms.ToTensor(),
                 transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
             ]
@@ -141,10 +201,12 @@ def _load_pytorch(name: str, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         logger.info("Loaded %s via PyTorch (%s, %.2f MB)", name, meta["pth_file"], size_mb)
         return {
             "runtime": "pytorch",
+            "quantized": False,
             "net": net,
             "pre": pre,
             "torch": torch,
             "model_size_mb": size_mb,
+            "metrics_source": "fp32_validation",
             **meta,
         }
     except Exception as exc:
@@ -160,7 +222,7 @@ def load_models():
         else:
             logger.info("Model '%s' not loaded (weights not provided).", name)
     if not MODELS:
-        logger.warning("No models loaded! Place ONNX/PTH weights in ml-service/ or set RESNET_MODEL_URL/VIT_MODEL_URL.")
+        logger.warning("No models loaded! Provide ONNX/PTH weights or set RESNET_MODEL_URL/VIT_MODEL_URL.")
 
 
 load_models()
@@ -168,7 +230,7 @@ load_models()
 raw_origins = os.environ.get("ALLOWED_ORIGINS", "*").strip()
 allowed_origins = ["*"] if raw_origins == "*" else [o.strip() for o in raw_origins.split(",") if o.strip()]
 
-app = FastAPI(title="Waste Classifier ML Service", version="2.0.0")
+app = FastAPI(title="Waste Classifier ML Service", version="2.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -177,22 +239,106 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 if os.path.isdir(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    assets_dir = os.path.join(STATIC_DIR, "assets")
+    if os.path.isdir(assets_dir):
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+
+@app.get("/icon.svg")
+def pwa_icon():
+    path = os.path.join(STATIC_DIR, "icon.svg")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/svg+xml")
+    raise HTTPException(status_code=404, detail="Icon not found.")
+
+
+@app.get("/manifest.webmanifest")
+def pwa_manifest():
+    path = os.path.join(STATIC_DIR, "manifest.webmanifest")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="application/manifest+json")
+    raise HTTPException(status_code=404, detail="Manifest not found.")
+
+
+@app.get("/sw.js")
+def pwa_sw():
+    path = os.path.join(STATIC_DIR, "sw.js")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+    raise HTTPException(status_code=404, detail="Service worker not found.")
+
+
+def _run_inference(img: Image.Image) -> Dict[str, Any]:
+    results = []
+    weights_map: Dict[str, float] = {}
+    for name, m in MODELS.items():
+        weights_map[name] = m["ensemble_weight"]
+        if m["runtime"] == "onnxruntime":
+            probs, latency_ms = m["runner"].predict_probs(img)
+            probs_list = [float(p) for p in probs]
+        else:
+            torch = m["torch"]
+            clean_img = preprocess_pil_image(img, image_size=224)
+            x = m["pre"](clean_img).unsqueeze(0)
+            t0 = time.perf_counter()
+            with torch.no_grad():
+                logits = m["net"](x)[0].cpu().numpy()
+            probs = softmax(logits, temperature=m["temperature"])
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            probs_list = [float(p) for p in probs]
+
+        idx = max(range(len(probs_list)), key=lambda i: probs_list[i])
+        results.append(
+            {
+                "model": name,
+                "label": CLASSES[idx],
+                "confidence": probs_list[idx],
+                "probabilities": {c: p for c, p in zip(CLASSES, probs_list)},
+                "latency_ms": latency_ms,
+                "runtime": m["runtime"],
+                "quantized": m["quantized"],
+                "test_accuracy": m["test_accuracy"],
+                "test_macro_f1": m["test_macro_f1"],
+                "metrics_source": m["metrics_source"],
+            }
+        )
+
+    ensemble = compute_ensemble(results, CLASSES, model_weights=weights_map)
+    return {
+        "results": results,
+        "ensemble": ensemble,
+        "agree": ensemble["agree"],
+        "single_model": ensemble["single_model"],
+        "models_used": ensemble["models_used"],
+        "method": ensemble["method"],
+    }
 
 
 @app.get("/")
 def root():
     index_path = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_path):
-        return FileResponse(index_path)
+        return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
     return {
         "service": "waste-classifier-ml-service",
         "status": "ok",
         "models": list(MODELS.keys()),
-        "runtimes": {k: v["runtime"] for k, v in MODELS.items()},
+        "ensemble_active": len(MODELS) >= 2,
+        "frontend_url": FRONTEND_URL or None,
+    }
+
+
+@app.get("/config")
+def config():
+    return {
+        "frontend_url": FRONTEND_URL or None,
+        "ensemble_method": "weighted_soft_vote" if len(MODELS) >= 2 else "single_model",
+        "models": list(MODELS.keys()),
+        "single_model": len(MODELS) == 1,
+        "classes": CLASSES,
     }
 
 
@@ -202,6 +348,9 @@ def health():
         "status": "ok",
         "models": list(MODELS.keys()),
         "runtimes": {k: v["runtime"] for k, v in MODELS.items()},
+        "quantized": {k: v["quantized"] for k, v in MODELS.items()},
+        "model_sizes_mb": {k: v["model_size_mb"] for k, v in MODELS.items()},
+        "ensemble_active": len(MODELS) >= 2,
         "classes": CLASSES,
         "load_errors": LOAD_ERRORS,
     }
@@ -209,15 +358,27 @@ def health():
 
 @app.get("/benchmark")
 def benchmark():
+    loaded_names = list(MODELS.keys())
+    total_w = sum(MODEL_META[k]["ensemble_weight"] for k in loaded_names) or 1.0
     return {
         "test_split_size": 1473,
         "classes": CLASSES,
+        "ensemble_method": "weighted_soft_vote" if len(loaded_names) >= 2 else "single_model",
+        "ensemble_active": len(loaded_names) >= 2,
         "models": {
             k: {
+                "display_name": v["display_name"],
+                "architecture": v["architecture"],
                 "test_accuracy": v["test_accuracy"],
                 "test_macro_f1": v["test_macro_f1"],
                 "per_class_f1": v["per_class_f1"],
                 "loaded": k in MODELS,
+                "runtime": MODELS[k]["runtime"] if k in MODELS else None,
+                "quantized": MODELS[k]["quantized"] if k in MODELS else None,
+                "model_size_mb": MODELS[k]["model_size_mb"] if k in MODELS else None,
+                "metrics_source": MODELS[k]["metrics_source"] if k in MODELS else "fp32_validation",
+                "configured_weight": v["ensemble_weight"],
+                "normalized_weight": round(v["ensemble_weight"] / total_w, 4) if k in MODELS else 0.0,
             }
             for k, v in MODEL_META.items()
         },
@@ -236,45 +397,19 @@ async def predict(file: UploadFile = File(...)):
     if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Image exceeds maximum allowed size (5 MB).")
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image exceeds maximum allowed size ({MAX_UPLOAD_MB} MB).",
+        )
 
     try:
-        img = Image.open(io.BytesIO(data)).convert("RGB")
+        img = Image.open(io.BytesIO(data))
+        if img.format and img.format.upper() not in ALLOWED_IMAGE_FORMATS:
+            raise HTTPException(status_code=400, detail=f"Unsupported image format: {img.format}.")
+        img.load()
+    except HTTPException:
+        raise
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}")
 
-    results = []
-    for name, m in MODELS.items():
-        if m["runtime"] == "onnxruntime":
-            probs, latency_ms = m["runner"].predict_probs(img)
-            probs_list = [float(p) for p in probs]
-        else:
-            torch = m["torch"]
-            x = m["pre"](img).unsqueeze(0)
-            t0 = time.perf_counter()
-            with torch.no_grad():
-                probs = torch.softmax(m["net"](x), dim=1)[0]
-            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            probs_list = [float(p) for p in probs]
-
-        idx = max(range(len(probs_list)), key=lambda i: probs_list[i])
-        results.append(
-            {
-                "model": name,
-                "label": CLASSES[idx],
-                "confidence": probs_list[idx],
-                "probabilities": {c: p for c, p in zip(CLASSES, probs_list)},
-                "latency_ms": latency_ms,
-                "runtime": m["runtime"],
-                "test_accuracy": m["test_accuracy"],
-                "test_macro_f1": m["test_macro_f1"],
-            }
-        )
-
-    agree = (results[0]["label"] == results[1]["label"]) if len(results) >= 2 else True
-    return {
-        "results": results,
-        "agree": agree,
-        "single_model": len(results) == 1,
-        "models_used": [r["model"] for r in results],
-    }
+    return await anyio.to_thread.run_sync(_run_inference, img)

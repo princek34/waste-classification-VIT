@@ -1,123 +1,125 @@
-Waste Classifier System (ResNet50 + ViT)
+# Waste Classifier System (ResNet50 + ViT Ensemble)
 
-A full-stack AI web application that classifies waste images into four categories: e-waste, metal, organic, and plastic. Two deep learning models, ResNet50 and Vision Transformer (ViT), predict independently on every image, and the prediction with the higher confidence becomes the final verdict.
+A full-stack, deployable AI web application that classifies waste images into four categories (**e-waste, metal, organic, plastic**) using a **weighted soft-voting ensemble** of **ResNet50 (CNN)** and **Vision Transformer (ViT-B/16)**.
 
-The project covers the whole pipeline: model training, a FastAPI inference service, a Node.js/Express backend with MongoDB Atlas, and a React analytics dashboard.
+The entire user experience—**Classify**, **Analytics Dashboard**, **Prediction History**, **Model Lab**, **Camera Scan**, **PWA Install**, **Portfolio iframe Embed**, and **Beta Tester Feedback**—is served from a **single unified Render Web Service URL** (Express 5 + built React 19 frontend) backed by MongoDB Atlas and a lean FastAPI + ONNX Runtime ML service.
 
-Highlights
-Dual-model prediction: ResNet50 (CNN) and ViT (transformer) run side by side on every upload
-Final verdict by confidence: the higher-confidence model wins, and the app shows whether the two models agree
-High accuracy: 95.99% (ResNet50) and 95.18% (ViT) on a held-out test set of 1,473 images
-Full-stack: React frontend, Express API, FastAPI ML service, MongoDB Atlas database
-Analytics dashboard: class distribution, average confidence per model, model agreement rate, and recent activity
-Prediction history: every result is stored, filterable, and can be cleared
-Features
-Drag-and-drop image upload with instant prediction
-Side-by-side comparison of ResNet50 and ViT with class-wise probabilities
-Recycling tip for each predicted waste class
-Analytics dashboard built with Recharts
-Prediction history with filters, stored in MongoDB Atlas
-Models page showing benchmark results on the test set
-Waste Categories
-Class	Examples
-ewaste	Electronics, batteries, cables
-metal	Cans, tins, metal scrap
-organic	Food and biodegradable waste
-plastic	Bottles, packaging, containers
-Models and Results
+## Architecture
 
-Both models were fine-tuned with transfer learning: pretrained weights, training the classification head first, then full fine-tuning with early stopping.
+```text
+Browser / Mobile PWA / Portfolio iframe
+                │
+                ▼
+  waste-classifier-web (Single URL — Render / Local)
+  ├── React 19 + Vite PWA (Classify, Dashboard, History, Models)
+  ├── Express 5 API (/api/predict, /api/stats, /api/history, /api/benchmark, /api/wake)
+  └── MongoDB Atlas (predictions, ensemble breakdown, tester feedback)
+                │
+                ▼
+  waste-classifier-ml (FastAPI + ONNX Runtime / PyTorch fallback)
+  ├── ResNet50 (CNN, INT8 ONNX or FP32 PyTorch)
+  ├── ViT-B/16 (Transformer, INT8 ONNX or FP32 PyTorch)
+  └── Weighted Soft-Voting Ensemble (ensemble.py)
+```
 
-Model	Type	Architecture	Test Accuracy	Macro F1
-ResNet50	CNN	torchvision ResNet50 with a new 4-class head	95.99%	0.9611
-ViT	Transformer	vit_base_patch16_224 (timm) with a 4-class head	95.18%	0.9531
+## Key Features
 
-Evaluated on 1,473 test images. Input size is 224×224 with ImageNet normalisation.
+- **True Dual-Model Weighted Soft-Voting:** Both loaded models contribute proportionally to their validation Macro F1 weights (`ResNet50 = 0.9611`, `ViT-B/16 = 0.9531`), with optional temperature scaling (`RESNET_TEMP`, `VIT_TEMP`).
+- **Unified Single-URL Deployment:** Root multi-stage `Dockerfile` builds `client/` and serves it directly from Express—no more missing Dashboard/History/Models tabs or cross-origin CORS issues on Render.
+- **Analytics Dashboard:** Aggregated MongoDB KPIs (`$facet` pipeline with no 1,000-doc cap), accurate dual-model agreement rate (`N/A` in single-model mode), tester accuracy, class distribution, active-model average confidence, zero-filled 7-day calendar activity, and live per-class F1 radar.
+- **Camera & Client-Side Compression:** Mobile rear camera capture (`capture="environment"`) + transparent PNG-to-white compositing & 512px resize before upload.
+- **Human-in-the-Loop Feedback:** One-tap **Correct / Wrong** ratings saved to MongoDB (including out-of-distribution categories: `paper`, `glass`, `cardboard`, `other`).
+- **Security & Reliability:** Protected `DELETE /api/history` (`ADMIN_API_KEY`), ObjectId validation, memory-safe sliding-window rate limiting, SHA-256 verification for downloaded ONNX models, EXIF orientation fix, network-first Service Worker (`sw.js`), and automated GitHub Actions CI.
 
-Architecture
-React + Vite (5173)  ->  Express API (5000)  ->  FastAPI + PyTorch (8000)
-                               |
-                         MongoDB Atlas
-The user uploads an image in the React app.
-The Express API validates it (max 5 MB) and forwards it to the FastAPI service.
-FastAPI runs the image through both ResNet50 and ViT and returns the label, confidence, and class probabilities from each.
-Express stores the result in MongoDB and sends it back to the UI.
-The dashboard and history pages read aggregated data from the API.
-Tech Stack
-Layer	Technology
-Frontend	React 19, Vite, Recharts, Lucide icons
-Backend	Node.js, Express 5, Multer, Mongoose
-ML Service	Python, FastAPI, PyTorch, torchvision, timm
-Models	ResNet50, Vision Transformer (ViT-B/16)
-Database	MongoDB Atlas
-Project Structure
+## Model Results (1,473 Held-Out Test Images)
+
+| Model | Architecture | Reference Accuracy | Macro F1 | Default Ensemble Weight |
+|---|---|---|---|---|
+| **ResNet50** | CNN (`torchvision` ResNet50, 224×224) | 95.99% | 0.9611 | 50.2% |
+| **ViT-B/16** | Transformer (`timm` `vit_base_patch16_224`, 224×224) | 95.18% | 0.9531 | 49.8% |
+
+> **Note:** `resnet50_best.pth` is included in this repository. To run both models simultaneously in production, export `vit_best.pth` via `ml-service/export_onnx.py` (or the GitHub Actions workflow with `vit_pth_url`) and set `VIT_MODEL_URL` on `waste-classifier-ml`.
+
+## Project Structure
+
+```text
 waste-classification-VIT/
-├── client/        React frontend (Vite)
-├── server/        Node + Express API, MongoDB models
-└── ml-service/    FastAPI inference service
-    ├── main.py
+├── Dockerfile                  # Unified multi-stage build (React PWA + Express API)
+├── render.yaml                 # Render Blueprint (waste-classifier-ml + waste-classifier-web)
+├── .github/workflows/
+│   ├── ci.yml                  # Automated push/PR checks (pytest, node --check, oxlint, vite build)
+│   └── export-onnx.yml         # Exports ResNet50 + optional ViT INT8 ONNX & SHA-256 manifest
+├── client/                     # React 19 + Vite PWA Dashboard
+├── server/                     # Express 5 API + MongoDB Atlas models
+└── ml-service/                 # FastAPI inference engine + weighted soft-vote ensemble
+    ├── ensemble.py             # Preprocessing (EXIF/RGBA) + weighted soft-voting logic
+    ├── main.py                 # API endpoints (/predict, /health, /benchmark, /config)
+    ├── onnx_runner.py          # Low-memory ONNX Runtime wrapper
+    ├── export_onnx.py          # ONNX export + parity verification + SHA-256 manifest
     ├── classes.json
-    └── resnet50_best.pth
-Setup
-1. Model files
+    └── tests/test_ensemble.py  # Unit tests
+```
 
-Place these files in ml-service/:
+## Local Development
 
-resnet50_best.pth (included in this repository)
-vit_best.pth (not stored in the repository because of its size; add your trained weights)
-classes.json (["ewaste", "metal", "organic", "plastic"], included)
-2. ML service
-bash
+### 1. ML Service (port 8000)
+```bash
 cd ml-service
-pip install torch torchvision timm fastapi uvicorn python-multipart pillow "numpy<2"
+pip install -r requirements.txt
 python -m uvicorn main:app --port 8000
-3. Backend
-bash
+```
+Place `vit_best.pth` alongside `resnet50_best.pth` to run full dual-model local inference.
+
+### 2. Unified Backend + Frontend
+
+**Dev mode (hot reload):**
+```bash
 cd server
 npm install
-
-Create server/.env:
-
-PORT=5000
-MONGO_URI=your_mongodb_atlas_connection_string
-ML_URL=http://127.0.0.1:8000
-bash
-node index.js
-4. Frontend
-bash
+cp .env.example .env   # set MONGO_URI and ML_URL=http://127.0.0.1:8000
+npm start
+```
+```bash
 cd client
 npm install
-npm run dev
+npm run dev            # http://localhost:5173
+```
 
-Open http://localhost:5173.
+**Production preview (single URL on port 5000):**
+```bash
+cd client && npm run build
+cd ../server && npm start   # serves full Dashboard + API on http://localhost:5000
+```
 
-API Endpoints
+## Running Tests & Checks
 
-Express API (port 5000)
+```bash
+cd ml-service && python -m unittest discover -s tests -v
+cd server && npm test
+cd client && npm run lint && npm run build
+```
 
-Method	Endpoint	Description
-POST	/api/predict	Upload an image, get predictions from both models
-GET	/api/history	Recent predictions (latest 100)
-DELETE	/api/history	Clear prediction history
-GET	/api/stats	Class counts, average confidence, agreement rate, 7-day activity
-GET	/api/health	Health check
+## API Endpoints
 
-ML service (port 8000)
+**Unified Server (`waste-classifier-web`):**
+- `POST /api/predict` — Runs ML ensemble, saves prediction to MongoDB
+- `PATCH /api/predictions/:id/feedback` — Stores beta tester feedback
+- `GET /api/history` — Recent predictions (`?limit=100`)
+- `DELETE /api/history` — Clears history (requires `x-admin-key` header in production)
+- `GET /api/stats` — Aggregated MongoDB KPIs & 7-day calendar timeline
+- `GET /api/benchmark` — Live model status, runtime, weights & reference metrics
+- `GET /api/wake` — Wakes sleeping ML service and reports loaded models
+- `GET /api/health` — API/DB/frontend readiness check
 
-Method	Endpoint	Description
-POST	/predict	Returns label, confidence, and probabilities for ResNet50 and ViT
-GET	/health	Health check and loaded models
-Limitations
-Each image gets one class, so scenes with mixed waste give lower confidence.
-The models are trained on four categories only.
-Future Work
-Object detection (e.g. YOLO) for images with multiple waste items
-More waste categories (glass, paper, cardboard, hazardous waste)
-Real-time classification from a webcam or phone camera
-Deployment with Docker and a hosted demo
-Author
+**ML Service (`waste-classifier-ml`):**
+- `POST /predict` — Returns `ensemble` weighted soft-vote + individual model `results`
+- `GET /health`, `GET /benchmark`, `GET /config`
 
-Prince Kumar B.Tech CSE (AI/ML), Gulzar Group of Institutions, Ludhiana
+## Deployment
 
-GitHub: princek34
-LinkedIn: prince-kumar-0a24862b3
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the exact Render Blueprint setup (single unified Dashboard URL + ML service + enabling dual-model ViT ONNX).
+
+## Author
+
+Prince Kumar — B.Tech CSE (AI/ML), Gulzar Group of Institutions, Ludhiana  
+GitHub: `princek34`

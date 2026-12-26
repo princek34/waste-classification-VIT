@@ -1,70 +1,74 @@
-# Deployment Guide — Waste Classifier (Render + Vercel PWA + Portfolio)
+# Deployment Guide — Waste Classifier (Unified Render Deploy)
 
-> **Security First:** An earlier commit included `server/.env` with MongoDB credentials. That file is now removed from tracking and ignored, **but you MUST rotate the MongoDB Atlas user password** in MongoDB Atlas (*Database Access → Edit User*) before deploying.
-
----
-
-## Architecture (Free Tier Friendly)
-
-```
-React 19 PWA (Vercel Free)  ──▶  Express 5 API (Render Free)  ──▶  FastAPI + ONNX Runtime (Render Free)
-                                         │
-                                   MongoDB Atlas (Free)
-                                 (history + tester feedback)
-```
-
-- **Why ONNX Runtime on Render?** Free Render services have **512 MB RAM**. Quantized `resnet50_best_int8.onnx` is **~24 MB** (no PyTorch needed in the container), keeping runtime memory around 120–180 MB.
-- **Single or Dual Model:** `ml-service/main.py` automatically loads whichever models are present (`resnet50` only or both `resnet50` + `vit`) without crashing if `vit_best` is missing.
+> **Security First:** An earlier commit (`8414558`) included `server/.env` with MongoDB credentials. That file is removed from HEAD and ignored, **but you MUST rotate the MongoDB Atlas user password** (*Database Access → Edit User*) and purge it from git history (`git filter-repo --path server/.env --invert-paths` + force push) before public beta traffic.
 
 ---
 
-## 1. Export Quantized ONNX Model (One-Time)
+## Architecture (Single URL for Full Dashboard + API!)
 
-Run locally or in Google Colab with `ml-service/resnet50_best.pth` (and optional `vit_best.pth`):
+```text
+React 19 PWA (Classify / Dashboard / History / Models / Feedback)
+                  │  served directly by
+                  ▼
+     waste-classifier-web (Render Docker, rootDir: .)
+       ├── Static React build (/app/public)
+       ├── Express 5 API (/api/*)
+       └── MongoDB Atlas (history + tester feedback)
+                  │
+                  ▼
+     waste-classifier-ml (Render Docker, rootDir: ml-service)
+       ├── ResNet50 INT8 ONNX (~23 MB)
+       └── ViT-B/16 INT8 ONNX (~86 MB, when VIT_MODEL_URL is set)
+```
 
+**Why this fixes "only model showing, Dashboard missing":**  
+Previously, `waste-classifier-ml` only served a lightweight standalone test page (`ml-service/static/index.html`) with no Dashboard, History, or MongoDB integration. Now `waste-classifier-web` builds `client/` and serves the **complete app** on one URL with zero CORS configuration needed.
+
+---
+
+## 1. Export Quantized ONNX Models (ResNet50 + Optional ViT)
+
+Run the GitHub Action **Export ONNX Models** (*Actions → Export ONNX Models → Run workflow*):
+- Leave `vit_pth_url` empty to export `resnet50_best_int8.onnx` from `ml-service/resnet50_best.pth`.
+- Provide a direct download URL to `vit_best.pth` in `vit_pth_url` to export **both** `resnet50_best_int8.onnx` and `vit_best_int8.onnx` together!
+- The workflow also runs numerical parity checks and writes SHA-256 checksums into `model_manifest.json` on GitHub Release `v1.0`.
+
+Or run locally:
 ```bash
 cd ml-service
 pip install -r requirements.txt
-python export_onnx.py
+python export_onnx.py --cleanup-fp32
 ```
 
-Upload `resnet50_best_int8.onnx` (and optionally `vit_best_int8.onnx`) to a **GitHub Release** on this repo or a public **Hugging Face Hub** model repo. Copy the direct URL:
-- GitHub Release: `https://github.com/princek34/waste-classification-VIT/releases/download/v1.0/resnet50_best_int8.onnx`
-- Hugging Face: `https://huggingface.co/<user>/<repo>/resolve/main/resnet50_best_int8.onnx`
-
 ---
 
-## 2. Deploy Backend Services on Render
+## 2. Deploy Both Services on Render (Blueprint)
 
 1. Open [render.com](https://render.com) → **New +** → **Blueprint** → select `princek34/waste-classification-VIT`.
-2. Render reads `render.yaml` and creates two free Docker web services:
-   - `waste-classifier-ml` (rootDir: `ml-service`)
-   - `waste-classifier-api` (rootDir: `server`)
-3. Set the required environment variables:
-   - On `waste-classifier-ml`:
-     - `RESNET_MODEL_URL` = direct download URL of `resnet50_best_int8.onnx`
-     - `VIT_MODEL_URL` = *(optional)* direct URL of `vit_best_int8.onnx`
-   - On `waste-classifier-api`:
-     - `MONGO_URI` = your **new rotated** MongoDB Atlas connection string
-     - `ML_URL` = `https://<your-ml-service>.onrender.com`
-     - `ALLOWED_ORIGINS` = `https://<your-vercel-app>.vercel.app,https://<your-portfolio>.com,http://localhost:5173`
-4. Verify:
-   - `https://<your-ml-service>.onrender.com/health` → shows loaded models
-   - `https://<your-api-service>.onrender.com/api/health` → `{"status":"ok","dbConnected":true}`
+2. Render reads `render.yaml` and creates:
+   - `waste-classifier-ml` (`rootDir: ml-service`, `dockerfilePath: Dockerfile`)
+   - `waste-classifier-web` (`rootDir: .`, `dockerfilePath: Dockerfile`) — **this is the URL you open and share!**
+3. Set environment variables:
+   - **On `waste-classifier-ml`:**
+     - `RESNET_MODEL_URL` = direct URL to `resnet50_best_int8.onnx`
+     - `RESNET_MODEL_SHA256` = *(recommended)* SHA-256 from `model_manifest.json`
+     - `VIT_MODEL_URL` = direct URL to `vit_best_int8.onnx` (enables true dual-model weighted soft-voting!)
+     - `VIT_MODEL_SHA256` = *(recommended)* SHA-256 from `model_manifest.json`
+     - `FRONTEND_URL` = `https://<waste-classifier-web>.onrender.com`
+   - **On `waste-classifier-web`:**
+     - `MONGO_URI` = your **rotated** MongoDB Atlas connection string
+     - `ML_URL` = `https://<waste-classifier-ml>.onrender.com`
+     - `ADMIN_API_KEY` = auto-generated by Render (required for `DELETE /api/history`)
+4. **If you already created the API service manually:**  
+   In Render Dashboard → *Settings*, change **Root Directory** to blank (repo root `.`) and **Dockerfile Path** to `Dockerfile`, then trigger **Manual Deploy**.
 
 ---
 
-## 3. Deploy Installable PWA on Vercel
+## 3. Verify Everything Works
 
-1. Open [vercel.com](https://vercel.com) → **Add New Project** → import `princek34/waste-classification-VIT`.
-2. Set **Root Directory** to `client`.
-3. Add Environment Variable:
-   - `VITE_API_BASE_URL` = `https://<your-api-service>.onrender.com/api`
-4. Deploy! Add the live Vercel URL to `ALLOWED_ORIGINS` on `waste-classifier-api`.
-
-**Installing as an App:**
-- **Android (Chrome):** Tap *Install App* or menu (⋮) → *Install app*.
-- **iOS (Safari):** Tap *Share* → *Add to Home Screen*.
+- `https://<waste-classifier-ml>.onrender.com/health` → lists loaded models & `ensemble_active`
+- `https://<waste-classifier-web>.onrender.com/api/health` → `{"status":"ok","dbConnected":true,"frontendServed":true,...}`
+- Open `https://<waste-classifier-web>.onrender.com/` → **Full React Dashboard** (`Classify`, `Dashboard`, `History`, `Models`, Feedback, Camera, PWA)!
 
 ---
 
@@ -72,29 +76,9 @@ Upload `resnet50_best_int8.onnx` (and optionally `vit_best_int8.onnx`) to a **Gi
 
 ```html
 <iframe
-  src="https://<your-vercel-app>.vercel.app/?embed=true"
+  src="https://<waste-classifier-web>.onrender.com/?embed=true"
   title="Waste Classifier AI"
   allow="camera"
   style="width:100%; max-width:860px; height:680px; border:0; border-radius:12px;"
 ></iframe>
-```
-
----
-
-## 5. Beta Testing Feedback
-
-Every prediction card now includes **Correct / Wrong** buttons (`PATCH /api/predictions/:id/feedback`). Tester corrections are saved right inside MongoDB and show up as the **Tester accuracy** KPI on the Dashboard and in the History table.
-
----
-
-## 6. Optional — Wrap as Android `.apk` (Capacitor)
-
-```bash
-cd client
-npm install @capacitor/core @capacitor/cli @capacitor/android
-npx cap init WasteAI com.princekumar.wasteai --web-dir dist
-npm run build
-npx cap add android
-npx cap copy
-npx cap open android
 ```
