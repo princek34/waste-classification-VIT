@@ -427,9 +427,10 @@ export default function App() {
     setFbState("idle");
     try {
       const compressed = await compressImageFile(f, 640, 0.95);
+      // Display the crisp original image in the preview frame (zero compression artifacts)
       setPreview((prev) => {
         if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(compressed);
+        return URL.createObjectURL(f);
       });
       setFile(compressed);
       if (autoScroll) {
@@ -671,11 +672,13 @@ export default function App() {
           <div className="preview-stage">
             <div className="preview-frame">
               <img src={preview} alt="Selected waste item" />
-              <div className="reticle">
-                <span className="tl" /><span className="tr" /><span className="bl" /><span className="br" />
-              </div>
               {loading && (
-                <div className="scan-overlay"><div className="scan-beam" /></div>
+                <>
+                  <div className="reticle">
+                    <span className="tl" /><span className="tr" /><span className="bl" /><span className="br" />
+                  </div>
+                  <div className="scan-overlay"><div className="scan-beam" /></div>
+                </>
               )}
             </div>
             <div>
