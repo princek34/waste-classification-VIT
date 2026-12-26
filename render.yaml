@@ -1,0 +1,42 @@
+services:
+  # 1. Lean FastAPI + ONNX Runtime ML Service (fits Render Free Tier 512 MB RAM)
+  - type: web
+    name: waste-classifier-ml
+    runtime: docker
+    rootDir: ml-service
+    dockerfilePath: Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENABLE_TORCH_FALLBACK
+        value: "false"
+      - key: MAX_UPLOAD_MB
+        value: "5"
+      - key: RESNET_MODEL_URL
+        sync: false # Direct URL to resnet50_best_int8.onnx (Hugging Face Hub or GitHub Release)
+      - key: VIT_MODEL_URL
+        sync: false # Optional: direct URL to vit_best_int8.onnx
+      - key: ALLOWED_ORIGINS
+        sync: false # Optional: comma-separated allowed origins
+
+  # 2. Express 5 + MongoDB Atlas API Server
+  - type: web
+    name: waste-classifier-api
+    runtime: docker
+    rootDir: server
+    dockerfilePath: Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: MONGO_URI
+        sync: false # Rotate your MongoDB Atlas password first, then set here!
+      - key: ML_URL
+        sync: false # Set to https://<waste-classifier-ml>.onrender.com
+      - key: ALLOWED_ORIGINS
+        sync: false # Set to https://<your-pwa>.vercel.app,https://<your-portfolio>.com
+      - key: RATE_LIMIT_PER_MIN
+        value: "40"

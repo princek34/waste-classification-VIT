@@ -1,4 +1,11 @@
-fastapi
-uvicorn
-python-multipart
-pillow
+# Full local / dual-model PyTorch + ONNX export dependencies
+torch>=2.1.0
+torchvision>=0.16.0
+timm>=0.9.12
+onnx>=1.15.0
+onnxruntime>=1.17.0
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+python-multipart>=0.0.9
+pillow>=10.0.0
+numpy>=1.24.0,<2.0.0

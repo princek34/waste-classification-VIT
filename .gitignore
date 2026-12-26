@@ -1,7 +1,24 @@
+# Python
 .venv/
 .venv-*/
 venv/
 __pycache__/
 *.pyc
+*.pyo
+
+# Node
 node_modules/
-vit_best.pth
+client/dist/
+
+# Secrets & environment
+.env
+.env.*
+server/.env
+client/.env
+!.env.example
+!server/.env.example
+!client/.env.example
+
+# Large model weights not stored directly in git
+ml-service/vit_best.pth
+ml-service/*.onnx
