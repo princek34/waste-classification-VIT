@@ -273,6 +273,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [selectedCat, setSelectedCat] = useState(null);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("waking");
@@ -1040,17 +1041,40 @@ export default function App() {
 
               <div className="grid-4">
                 {CLASSES.map((c) => (
-                  <div className="cat-card" key={c}>
-                    <div className="cat-card-top">
-                      <div className="cat-swatch" style={{ background: COLORS[c] }}>
-                        <Recycle size={20} />
-                      </div>
-                      <span className="cat-bin">{BIN_SHORT[c]}</span>
+                  <button
+                    type="button"
+                    className={`cat-card ${selectedCat === c ? "selected" : ""}`}
+                    key={c}
+                    onClick={() => {
+                      setSelectedCat(c);
+                      setTimeout(() => goToSection("scanner"), 140);
+                    }}
+                  >
+                    <div className="cat-photo-wrap">
+                      <img
+                        src={`./categories/${c}.jpg`}
+                        alt={`${c} waste examples`}
+                        className="cat-photo"
+                        loading="lazy"
+                      />
+                      <span className="cat-photo-bin" style={{ background: COLORS[c] }}>
+                        {BIN_SHORT[c]}
+                      </span>
                     </div>
-                    <h3>{c}</h3>
-                    <div className="ex">{EXAMPLES[c]}</div>
-                    <p>{TIPS[c]}</p>
-                  </div>
+                    <div className="cat-body">
+                      <div className="cat-body-head">
+                        <div className="cat-swatch" style={{ background: COLORS[c] }}>
+                          <Recycle size={17} />
+                        </div>
+                        <h3>{c}</h3>
+                      </div>
+                      <div className="ex">{EXAMPLES[c]}</div>
+                      <p>{TIPS[c]}</p>
+                      <span className="cat-cta">
+                        Scan {c} <ArrowRight size={13} />
+                      </span>
+                    </div>
+                  </button>
                 ))}
               </div>
             </div>

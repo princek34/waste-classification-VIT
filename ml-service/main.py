@@ -266,6 +266,9 @@ if os.path.isdir(STATIC_DIR):
     assets_dir = os.path.join(STATIC_DIR, "assets")
     if os.path.isdir(assets_dir):
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+    categories_dir = os.path.join(STATIC_DIR, "categories")
+    if os.path.isdir(categories_dir):
+        app.mount("/categories", StaticFiles(directory=categories_dir), name="categories")
 
 
 @app.get("/icon.svg")
