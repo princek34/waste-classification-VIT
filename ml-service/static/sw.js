@@ -1,4 +1,4 @@
-const CACHE_NAME = "waste-classifier-shell-v4";
+const CACHE_NAME = "waste-classifier-shell-v5";
 const SHELL = ["./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

@@ -6,10 +6,11 @@ import {
 import {
   ScanLine, LayoutDashboard, History, Cpu, ImagePlus, Trash2, Recycle, Sparkles,
   CheckCircle2, AlertTriangle, Activity, Layers, Target, Wand2, Camera,
-  Download, ThumbsUp, ThumbsDown, Scale, Sun, Moon, Search, ShieldCheck,
-  ArrowRight, Leaf, X,
+  Download, ThumbsUp, ThumbsDown, Scale, Search, ShieldCheck, ArrowRight, X,
+  Zap,
 } from "lucide-react";
 import { compressImageFile } from "./imageUtils.js";
+import CameraModal from "./CameraModal.jsx";
 
 const API = (
   import.meta.env.VITE_API_BASE_URL ||
@@ -18,21 +19,40 @@ const API = (
 
 const CLASSES = ["ewaste", "metal", "organic", "plastic"];
 const FEEDBACK_CLASSES = ["ewaste", "metal", "organic", "plastic", "paper", "glass", "cardboard", "other"];
-const COLORS = { ewaste: "#6d4aff", metal: "#0b7fab", organic: "#1f7a4c", plastic: "#c97a08" };
+
+const COLORS = { ewaste: "#dc2626", metal: "#0b7fab", organic: "#16a34a", plastic: "#2563eb" };
+const BIN_LABELS = {
+  ewaste: "E-waste · Red bin",
+  metal: "Metal · Blue bin",
+  organic: "Organic · Green bin",
+  plastic: "Recyclable · Blue bin",
+};
+const BIN_SHORT = {
+  ewaste: "Red / E-waste",
+  metal: "Blue / Metal",
+  organic: "Green / Wet",
+  plastic: "Blue / Dry",
+};
 const EXAMPLES = {
-  ewaste: "Batteries, cables, phones",
-  metal: "Cans, tins, foil scrap",
-  organic: "Food, peels, yard waste",
-  plastic: "Bottles, wraps, jugs",
+  ewaste: "Batteries, cables, chargers, phones",
+  metal: "Aluminum cans, tins, foil, scrap",
+  organic: "Fruit peels, food scraps, garden waste",
+  plastic: "Bottles, containers, packaging, jugs",
+};
+const TIPS = {
+  ewaste: "Do not put in household trash. Remove loose batteries and drop off at an authorized e-waste collection point or take-back program.",
+  metal: "Rinse and dry cleanly, then place in the dry/metal recycling bin or hand over to a local scrap recycler.",
+  organic: "Put in the wet waste bin or compost directly. Keep plastic bags out so the organic matter decomposes cleanly.",
+  plastic: "Put it in the blue recycling bin. Rinse and crush it first, and keep heavily soiled plastics separate.",
 };
 const NAMES = { resnet50: "ResNet50", vit: "ViT-B/16", ensemble: "Ensemble" };
-const MC = { resnet50: "#178a5d", vit: "#6d4aff", ensemble: "#0b7fab" };
-const TIPS = {
-  ewaste: "Do not discard in household trash. Remove loose batteries and take the item to an authorized e-waste collection center or manufacturer take-back program.",
-  metal: "Rinse and dry the item to prevent contamination, then place it in the dry/metal recycling bin or pass it to a local scrap recycler.",
-  organic: "Place in the wet waste bin or compost directly. Avoid sealing it inside plastic bags, which prevents proper decomposition.",
-  plastic: "Empty, rinse, and dry before recycling. Check the resin code (1–7) and keep heavily soiled or greasy films out of recycling.",
-};
+const MC = { resnet50: "#14633a", vit: "#2563eb", ensemble: "#0d3b26" };
+
+const DEFAULT_RECENT_PREVIEW = [
+  { name: "Banana peel", label: "organic" },
+  { name: "Old battery", label: "ewaste" },
+  { name: "Aluminum soda can", label: "metal" },
+];
 
 const DEFAULT_BENCH = {
   test_split_size: 1473,
@@ -61,8 +81,15 @@ const DEFAULT_BENCH = {
 };
 
 const LOCAL_HISTORY_KEY = "wasteai_predictions_v1";
-const THEME_KEY = "wasteai_theme_v1";
 const pct = (v, d = 1) => `${((v || 0) * 100).toFixed(d)}%`;
+const tooltipStyle = {
+  background: "#ffffff",
+  border: "1px solid rgba(13,59,38,0.12)",
+  borderRadius: 12,
+  color: "#0f2419",
+  boxShadow: "0 12px 26px -10px rgba(0,0,0,0.16)",
+  fontSize: 12.5,
+};
 
 function loadLocalHistory() {
   try {
@@ -125,9 +152,8 @@ function computeStatsFromList(docs) {
     const f = finalOf(d);
     if (f?.label) classCounts[f.label] = (classCounts[f.label] || 0) + 1;
     const isSingle = Boolean(d.singleModel || d.results.length <= 1);
-    if (isSingle) {
-      singleModelCount++;
-    } else {
+    if (isSingle) singleModelCount++;
+    else {
       dualModelCount++;
       if (d.agree === true) agreeCount++;
     }
@@ -193,16 +219,16 @@ function GaugeRing({ value, color }) {
     const t = setTimeout(() => setP(value || 0), 80);
     return () => clearTimeout(t);
   }, [value]);
-  const r = 64;
+  const r = 62;
   const C = 2 * Math.PI * r;
   return (
     <div className="ring">
-      <svg width="162" height="162" viewBox="0 0 162 162">
-        <circle cx="81" cy="81" r={r} fill="none" stroke="var(--surface-subtle)" strokeWidth="12" />
+      <svg width="156" height="156" viewBox="0 0 156 156">
+        <circle cx="78" cy="78" r={r} fill="none" stroke="var(--surface-alt)" strokeWidth="12" />
         <circle
           className="arc"
-          cx="81"
-          cy="81"
+          cx="78"
+          cy="78"
           r={r}
           fill="none"
           stroke={color}
@@ -210,7 +236,6 @@ function GaugeRing({ value, color }) {
           strokeLinecap="round"
           strokeDasharray={C}
           strokeDashoffset={C * (1 - p)}
-          style={{ filter: `drop-shadow(0 0 8px ${color}55)` }}
         />
       </svg>
       <div className="ring-center">
@@ -227,9 +252,7 @@ const KpiCard = ({ icon: I, color, label, children, hint }) => (
   <div className="card kpi-card">
     <div className="kpi-top">
       <span className="kpi-label">{label}</span>
-      <span className="kpi-icon" style={{ background: `${color}1a`, color }}>
-        <I size={18} />
-      </span>
+      <span className="kpi-icon" style={{ background: `${color}18`, color }}><I size={18} /></span>
     </div>
     <div className="kpi-val">{children}</div>
     <div className="kpi-hint">{hint}</div>
@@ -238,14 +261,7 @@ const KpiCard = ({ icon: I, color, label, children, hint }) => (
 
 export default function App() {
   const isEmbed = useMemo(() => new URLSearchParams(window.location.search).get("embed") === "true", []);
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem(THEME_KEY) || "light";
-    } catch {
-      return "light";
-    }
-  });
-  const [tab, setTab] = useState("classify");
+  const [tab, setTab] = useState("home"); // home | dashboard | history | models
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [data, setData] = useState(null);
@@ -256,6 +272,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("waking");
@@ -266,32 +283,17 @@ export default function App() {
   const [actualLabel, setActualLabel] = useState("other");
   const [fbComment, setFbComment] = useState("");
   const inp = useRef();
-  const cam = useRef();
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // Ignore storage errors
+  const goToSection = (sectionId) => {
+    if (tab !== "home") {
+      setTab("home");
+      setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    } else {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  }, [theme]);
-
-  const toggleTheme = () => setTheme((t) => (t === "light" ? "dark" : "light"));
-
-  const tooltipStyle = useMemo(
-    () => ({
-      background: theme === "dark" ? "#141d1a" : "#ffffff",
-      border: theme === "dark" ? "1px solid rgba(226,240,233,0.16)" : "1px solid rgba(15,28,22,0.12)",
-      borderRadius: 10,
-      color: theme === "dark" ? "#eef4f1" : "#0f1b16",
-      boxShadow: "0 10px 26px -10px rgba(0,0,0,0.22)",
-      fontSize: 12.5,
-    }),
-    [theme]
-  );
-  const axisColor = theme === "dark" ? "#8fa298" : "#6b7a72";
-  const gridStroke = theme === "dark" ? "rgba(226,240,233,0.08)" : "rgba(15,27,22,0.07)";
+  };
 
   const refreshLocal = () => {
     const items = loadLocalHistory();
@@ -327,7 +329,7 @@ export default function App() {
         const bRes = await fetch("/benchmark");
         if (bRes.ok) setBench(await bRes.json());
       } catch {
-        // Keep last loaded benchmark
+        // Keep cached benchmark
       }
       return true;
     }
@@ -339,12 +341,12 @@ export default function App() {
     (async () => {
       try {
         const healthRes = await fetch(`${API}/health`);
-        const contentType = healthRes.headers.get("content-type") || "";
-        if (healthRes.ok && contentType.includes("application/json")) {
-          const healthJson = await healthRes.json();
-          if (typeof healthJson.dbConnected === "boolean" && active) {
+        const ct = healthRes.headers.get("content-type") || "";
+        if (healthRes.ok && ct.includes("application/json")) {
+          const hj = await healthRes.json();
+          if (typeof hj.dbConnected === "boolean" && active) {
             setBackendMode("express");
-            setDbConnected(healthJson.dbConnected);
+            setDbConnected(hj.dbConnected);
             const ok = await refreshExpress();
             try {
               const wRes = await fetch(`${API}/wake`);
@@ -352,11 +354,7 @@ export default function App() {
                 const w = await wRes.json();
                 setDbConnected(Boolean(w.dbConnected));
                 setMlInfo(w.ml || null);
-                if (w.mlConnected && w.ml?.models?.length > 0 && ok) {
-                  setStatus("online");
-                } else if (ok) {
-                  setStatus("degraded");
-                }
+                setStatus(w.mlConnected && w.ml?.models?.length > 0 && ok ? "online" : "degraded");
                 if (w.mlConnected) {
                   const bRes = await fetch(`${API}/benchmark`);
                   if (bRes.ok && active) setBench(await bRes.json());
@@ -369,21 +367,21 @@ export default function App() {
           }
         }
       } catch {
-        // Fall through to same-origin ML check
+        // Fall through to direct ML check
       }
 
       try {
         const mlRes = await fetch("/health");
         if (mlRes.ok) {
-          const mlJson = await mlRes.json();
-          if (Array.isArray(mlJson.models) && active) {
+          const mj = await mlRes.json();
+          if (Array.isArray(mj.models) && active) {
             setBackendMode("ml-direct");
             setDbConnected(false);
-            setMlInfo(mlJson);
+            setMlInfo(mj);
             refreshLocal();
             const bRes = await fetch("/benchmark").catch(() => null);
             if (bRes?.ok && active) setBench(await bRes.json());
-            setStatus(mlJson.models.length > 0 ? "online" : "degraded");
+            setStatus(mj.models.length > 0 ? "online" : "degraded");
             return;
           }
         }
@@ -418,7 +416,7 @@ export default function App() {
     setInstallPrompt(null);
   };
 
-  const pick = async (f) => {
+  const pick = async (f, autoScroll = false) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) {
       setError("Please select a valid image file (JPG, PNG, or WebP).");
@@ -434,6 +432,9 @@ export default function App() {
         return URL.createObjectURL(compressed);
       });
       setFile(compressed);
+      if (autoScroll) {
+        goToSection("scanner");
+      }
     } catch (err) {
       setError(err.message || "Could not read image.");
     }
@@ -557,8 +558,8 @@ export default function App() {
 
   const final = data ? finalOf(data) : null;
   const hasBothModels = (data?.results?.length || 0) >= 2;
-  const ensembleProb = (k) => (final?.probabilities?.[k] || 0) * 100;
   const modelProb = (m, k) => (data?.results?.find((x) => x.model === m)?.probabilities?.[k] || 0) * 100;
+  const ensembleProb = (k) => (final?.probabilities?.[k] || 0) * 100;
 
   const cmpData = hasBothModels
     ? CLASSES.map((c) => ({
@@ -569,27 +570,41 @@ export default function App() {
       }))
     : [];
 
+  // Live hero preview card uses latest scan when available, crisp sample otherwise
+  const heroPreview = final
+    ? {
+        item: data.filename || "Uploaded photo",
+        label: final.label,
+        confidence: final.confidence,
+        tip: TIPS[final.label],
+      }
+    : {
+        item: "Plastic water bottle",
+        label: "plastic",
+        confidence: 0.92,
+        tip: "Put it in the blue bin. Rinse and crush it first.",
+      };
+
+  const heroRecent =
+    history.length > 0
+      ? history.slice(0, 3).map((h) => ({
+          name: h.filename || "Scanned item",
+          label: finalOf(h)?.label || "plastic",
+        }))
+      : DEFAULT_RECENT_PREVIEW;
+
   const totalCount = stats?.total || 0;
   const pieData = CLASSES.map((c) => ({ name: c, value: stats?.classCounts?.[c] || 0 }));
   const hasPieData = pieData.some((d) => d.value > 0);
   const topClass = totalCount
     ? Object.entries(stats?.classCounts || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || "-"
     : "-";
-
   const activeConfBars = ["ensemble", "resnet50", "vit"]
     .filter((k) => typeof stats?.avgConf?.[k] === "number")
     .map((k) => ({ name: NAMES[k] || k, key: k, value: +(stats.avgConf[k] * 100).toFixed(1) }));
-
-  const loadedModels = mlInfo?.models || Object.entries(bench?.models || {}).filter(([, m]) => m.loaded).map(([k]) => k);
-  const statusLabel = {
-    online:
-      backendMode === "ml-direct"
-        ? loadedModels.length >= 2 ? "Ensemble Live" : "Model Live"
-        : loadedModels.length >= 2 ? "Ensemble Live" : "System Live",
-    waking: "Waking up…",
-    degraded: mlInfo?.models?.length === 0 ? "No Model" : "Partial",
-    offline: "Offline",
-  }[status];
+  const loadedModels =
+    mlInfo?.models ||
+    Object.entries(bench?.models || {}).filter(([, m]) => m.loaded).map(([k]) => k);
 
   const classCountsMap = useMemo(() => {
     const counts = { all: history.length, ewaste: 0, metal: 0, organic: 0, plastic: 0 };
@@ -612,523 +627,635 @@ export default function App() {
     });
   }, [history, filter, search]);
 
-  const nav = [
-    ["classify", "Classify", ScanLine],
+  const statusText = {
+    online: loadedModels.length >= 2 ? "Ensemble Live" : "Live",
+    waking: "Waking…",
+    degraded: mlInfo?.models?.length === 0 ? "No Model" : "Partial",
+    offline: "Offline",
+  }[status];
+
+  const dockNav = [
+    ["home", "Home", ScanLine],
     ["dashboard", "Dashboard", LayoutDashboard],
     ["history", "History", History],
     ["models", "Models", Cpu],
   ];
 
-  const heroMeta = {
-    classify: {
-      eyebrow: "Vision Intelligence",
-      title: "AI Waste Scanner",
-      sub: "Snap or upload any waste item for instant classification, confidence breakdown, and recycling guidance.",
-    },
-    dashboard: {
-      eyebrow: "Live Telemetry",
-      title: "Analytics Dashboard",
-      sub: "Real-time prediction distribution, ensemble agreement, confidence trends, and human tester accuracy.",
-    },
-    history: {
-      eyebrow: "Scan Archive",
-      title: "Prediction History",
-      sub: "Search, filter, and audit every classification alongside individual model votes and tester feedback.",
-    },
-    models: {
-      eyebrow: "Architecture Lab",
-      title: "Models & Ensemble",
-      sub: "Inspect live ONNX runtime status, benchmark F1 metrics, and the weighted soft-voting pipeline.",
-    },
-  }[tab];
+  const scannerBlock = (
+    <>
+      <div className="card elevated">
+        <input ref={inp} type="file" accept="image/*" hidden onChange={(e) => pick(e.target.files?.[0])} />
+
+        {!preview ? (
+          <div
+            className={`dropzone ${over ? "over" : ""}`}
+            onClick={() => inp.current.click()}
+            onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files?.[0]); }}
+          >
+            <div className="drop-icon"><Camera size={30} /></div>
+            <h3>Snap a photo or upload waste image</h3>
+            <p>Opens your real device camera with permission, or drag &amp; drop JPG, PNG, WebP</p>
+            <div className="drop-actions" onClick={(e) => e.stopPropagation()}>
+              <button type="button" className="eco-btn mint" onClick={() => setCameraOpen(true)}>
+                <Camera size={17} /> Open Camera
+              </button>
+              <button type="button" className="eco-btn forest" onClick={() => inp.current.click()}>
+                <ImagePlus size={17} /> Choose File
+              </button>
+            </div>
+            <div className="drop-note"><ShieldCheck size={14} /> Processed safely · Transparent backgrounds cleaned automatically</div>
+          </div>
+        ) : (
+          <div className="preview-stage">
+            <div className="preview-frame">
+              <img src={preview} alt="Selected waste item" />
+              <div className="reticle">
+                <span className="tl" /><span className="tr" /><span className="bl" /><span className="br" />
+              </div>
+              {loading && (
+                <div className="scan-overlay"><div className="scan-beam" /></div>
+              )}
+            </div>
+            <div>
+              <div className="sec-eyebrow" style={{ marginBottom: 2 }}>Ready to sort</div>
+              <h3 className="file-title">{file?.name}</h3>
+              <div className="badge-row">
+                <span className="badge neutral mono">{((file?.size || 0) / 1024).toFixed(0)} KB</span>
+                <span className="badge neutral">224×224 normalized</span>
+              </div>
+              <div className="action-row">
+                <button className="eco-btn mint" onClick={classify} disabled={loading}>
+                  {loading ? <span className="spin" /> : <Wand2 size={17} />}
+                  {loading ? "Classifying…" : "Classify Waste"}
+                </button>
+                <button className="eco-btn outline" onClick={() => setCameraOpen(true)} disabled={loading}>
+                  <Camera size={16} /> Retake with Camera
+                </button>
+                <button
+                  className="eco-btn danger-outline"
+                  onClick={() => { setPreview(null); setFile(null); setData(null); setFbState("idle"); setError(""); }}
+                >
+                  <X size={16} /> Clear
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="error-box">
+            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+            <span>{error}</span>
+          </div>
+        )}
+      </div>
+
+      {data && final && (
+        <>
+          <div className="card elevated verdict-card">
+            <GaugeRing value={final.confidence} color={COLORS[final.label] || "#16a34a"} />
+            <div className="verdict-body">
+              <div className="sec-eyebrow" style={{ marginBottom: 0 }}>
+                {hasBothModels ? "Weighted Ensemble Verdict" : "AI Classification Verdict"}
+              </div>
+              <div className="verdict-title" style={{ color: COLORS[final.label] || "var(--forest)" }}>
+                {final.label}
+              </div>
+              <div className="badge-row">
+                <span className={`badge ${hasBothModels ? (final.agree ? "ok" : "warn") : "ok"}`}>
+                  {hasBothModels ? (
+                    <>
+                      {final.agree ? <CheckCircle2 size={13} /> : <Scale size={13} />}
+                      {final.agree ? "Both models agree" : "Models split · weighted soft-vote"}
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={13} />
+                      {NAMES[data.results[0]?.model] || data.results[0]?.model} · {data.results[0]?.quantized ? "INT8 ONNX" : data.results[0]?.runtime || "cpu"}
+                    </>
+                  )}
+                </span>
+                <span className="badge neutral">{BIN_LABELS[final.label] || final.label}</span>
+                {typeof data.results?.[0]?.latency_ms === "number" && (
+                  <span className="badge neutral mono">{data.results.reduce((s, r) => s + (r.latency_ms || 0), 0).toFixed(0)} ms</span>
+                )}
+                {final.confidence < 0.65 && (
+                  <span className="badge warn"><AlertTriangle size={13} /> Low confidence — inspect manually</span>
+                )}
+              </div>
+
+              {hasBothModels && (
+                <>
+                  <div className="contrib-bar">
+                    {data.results.map((r) => (
+                      <div
+                        key={r.model}
+                        className="contrib-seg"
+                        style={{
+                          width: `${(final.weights_used?.[r.model] || 0) * 100}%`,
+                          background: MC[r.model] || "#14633a",
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div className="contrib-list">
+                    {data.results.map((r) => (
+                      <span key={r.model} className="contrib-chip mono">
+                        <span className="cat-dot" style={{ background: MC[r.model] || "#14633a" }} />
+                        {NAMES[r.model] || r.model} {((final.weights_used?.[r.model] || 0) * 100).toFixed(1)}% → {r.label} ({pct(r.confidence)})
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div className="directive-box" style={{ borderLeftColor: COLORS[final.label] || "var(--forest)" }}>
+                <Recycle size={18} style={{ flexShrink: 0, marginTop: 2, color: COLORS[final.label] || "var(--forest)" }} />
+                <div><b>Where it goes: </b>{TIPS[final.label]}</div>
+              </div>
+
+              <div className="feedback-bar">
+                {fbState === "sent" ? (
+                  <span className="fb-done">
+                    <CheckCircle2 size={15} /> Feedback saved{backendMode === "ml-direct" ? " in browser history." : " to MongoDB."}
+                  </span>
+                ) : fbState === "no-db" ? (
+                  <span className="fb-warn">
+                    <AlertTriangle size={15} /> Feedback skipped — database is currently offline.
+                  </span>
+                ) : (
+                  <>
+                    <div className="fb-row">
+                      <span>Was this prediction accurate?</span>
+                      <button type="button" className="fb-btn ok" disabled={fbState === "sending"} onClick={() => sendFeedback(true)}>
+                        <ThumbsUp size={13} /> Accurate
+                      </button>
+                      <button type="button" className="fb-btn bad" disabled={fbState === "sending"} onClick={() => setFbState("correcting")}>
+                        <ThumbsDown size={13} /> Incorrect
+                      </button>
+                    </div>
+                    {fbState === "correcting" && (
+                      <div className="fb-form">
+                        <select value={actualLabel} onChange={(e) => setActualLabel(e.target.value)}>
+                          {FEEDBACK_CLASSES.map((c) => <option key={c} value={c}>Actual: {c}</option>)}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Optional note…"
+                          value={fbComment}
+                          onChange={(e) => setFbComment(e.target.value)}
+                          maxLength={200}
+                        />
+                        <button type="button" className="eco-btn forest sm" onClick={() => sendFeedback(false)}>Save</button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className={data.results.length >= 2 ? "grid-2" : ""} style={data.results.length === 1 ? { marginTop: 18 } : undefined}>
+            {data.results.map((m) => (
+              <div className="card" key={m.model}>
+                <div className="card-head">
+                  <div>
+                    <h3>{NAMES[m.model] || m.model}</h3>
+                    <p className="card-sub">
+                      Macro F1 {m.test_macro_f1}
+                      {typeof m.latency_ms === "number" ? ` · ${m.latency_ms} ms` : ""}
+                      {typeof final.weights_used?.[m.model] === "number" ? ` · ${(final.weights_used[m.model] * 100).toFixed(1)}% weight` : ""}
+                    </p>
+                  </div>
+                  <span className="badge neutral">{m.quantized ? "INT8 ONNX" : m.runtime || "cpu"}</span>
+                </div>
+                <div className="model-pred-line">
+                  <span className="model-pred-label" style={{ color: COLORS[m.label] }}>{m.label}</span>
+                  <span className="model-pred-conf" style={{ color: COLORS[m.label] }}>{pct(m.confidence)}</span>
+                </div>
+                {CLASSES.map((c) => {
+                  const isWin = c === m.label;
+                  return (
+                    <div className="prob-row" key={c}>
+                      <div className="prob-top">
+                        <span className={`prob-name ${isWin ? "win" : ""}`}>
+                          <span className="cat-dot" style={{ background: COLORS[c] }} />
+                          {c}
+                        </span>
+                        <span className="mono" style={{ fontWeight: isWin ? 700 : 500 }}>{pct(m.probabilities?.[c])}</span>
+                      </div>
+                      <div className="prob-track">
+                        <div className="prob-fill" style={{ width: `${(m.probabilities?.[c] || 0) * 100}%`, background: COLORS[c] }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {hasBothModels && !isEmbed && (
+            <div className="card" style={{ marginTop: 18 }}>
+              <div className="card-head">
+                <div>
+                  <h3>Model &amp; Ensemble Comparison</h3>
+                  <p className="card-sub">Class-wise probability contribution from ResNet50, ViT-B/16, and weighted soft-vote (%)</p>
+                </div>
+              </div>
+              <div style={{ height: 280 }}>
+                <ResponsiveContainer>
+                  <BarChart data={cmpData}>
+                    <CartesianGrid stroke="rgba(13,59,38,0.08)" strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="name" stroke="#65786d" tickLine={false} axisLine={false} />
+                    <YAxis stroke="#65786d" unit="%" tickLine={false} axisLine={false} />
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Legend />
+                    <Bar dataKey="ResNet50" fill={MC.resnet50} radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="ViT-B/16" fill={MC.vit} radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="Ensemble" fill={MC.ensemble} radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
 
   return (
     <div className="app">
       {!isEmbed && (
-        <header className="topbar">
-          <div className="brand" role="button" tabIndex={0} onClick={() => setTab("classify")} onKeyDown={(e) => e.key === "Enter" && setTab("classify")} style={{ cursor: "pointer" }}>
-            <div className="brand-mark"><Recycle size={20} /></div>
-            <div className="brand-text">
+        <header className="site-header">
+          <div className="header-inner">
+            <button type="button" className="brand" onClick={() => setTab("home")}>
+              <span className="brand-sq"><Recycle size={18} /></span>
               <b>WasteAI</b>
-              <span>Smart Waste Vision</span>
-            </div>
-          </div>
-
-          <nav className="nav-pills" aria-label="Main navigation">
-            {nav.map(([k, l, I]) => (
-              <button key={k} className={`nav-btn ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>
-                <I size={16} />
-                <span>{l}</span>
-              </button>
-            ))}
-          </nav>
-
-          <div className="topbar-right">
-            <div className="status-pill" title={backendMode === "ml-direct" ? "Direct ML mode — history saved in browser" : "Connected to API backend"}>
-              <span className={`status-dot ${status === "offline" ? "off" : status === "online" ? "" : "wake"}`} />
-              <span className="status-pill-text">{statusLabel}</span>
-            </div>
-            <button className="icon-btn" onClick={toggleTheme} aria-label="Toggle color theme" title="Toggle light/dark mode">
-              {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
             </button>
-            {installPrompt && (
-              <button className="install-chip" onClick={handleInstall}>
-                <Download size={14} />
-                <span>Install</span>
+
+            <nav className="header-nav" aria-label="Main navigation">
+              <button type="button" className="h-link" onClick={() => goToSection("categories")}>Categories</button>
+              <button type="button" className="h-link" onClick={() => goToSection("how-it-works")}>How it works</button>
+              <button type="button" className={`h-link ${tab === "dashboard" ? "on" : ""}`} onClick={() => setTab("dashboard")}>Dashboard</button>
+              <button type="button" className={`h-link ${tab === "history" ? "on" : ""}`} onClick={() => setTab("history")}>History</button>
+              <button type="button" className={`h-link ${tab === "models" ? "on" : ""}`} onClick={() => setTab("models")}>Models</button>
+            </nav>
+
+            <div className="header-actions">
+              <span className="live-pill" title={backendMode === "ml-direct" ? "Direct ML mode (browser history)" : "API backend connected"}>
+                <span className={`status-dot ${status === "offline" ? "off" : status === "online" ? "" : "wake"}`} />
+                <span className="live-pill-text">{statusText}</span>
+              </span>
+              {installPrompt && (
+                <button type="button" className="eco-btn dark-outline sm" onClick={handleInstall}>
+                  <Download size={14} /> Install
+                </button>
+              )}
+              <button type="button" className="eco-btn mint sm" onClick={() => goToSection("scanner")}>
+                Try it
               </button>
-            )}
+            </div>
           </div>
         </header>
       )}
 
-      <main className={`main ${isEmbed ? "embed-main" : ""}`}>
-        {!isEmbed && (
-          <section className="hero-head">
-            <div>
-              <div className="eyebrow"><Leaf size={13} />{heroMeta.eyebrow}</div>
-              <h1>{heroMeta.title}</h1>
-              <p>{heroMeta.sub}</p>
-            </div>
-            <div className="meta-chips">
-              <span className="meta-chip"><Cpu size={13} />{loadedModels.length >= 2 ? "ResNet50 + ViT" : loadedModels[0] ? NAMES[loadedModels[0]] || loadedModels[0] : "ONNX Engine"}</span>
-              <span className="meta-chip"><ShieldCheck size={13} />{backendMode === "ml-direct" ? "Browser History" : "MongoDB Sync"}</span>
+      {/* EMBEDDED MODE (?embed=true) */}
+      {isEmbed && (
+        <main className="section embed-main">
+          {scannerBlock}
+        </main>
+      )}
+
+      {/* HOME: EcoSort-Inspired Deep Forest Hero + Live Scanner + Categories + How It Works */}
+      {!isEmbed && tab === "home" && (
+        <>
+          <section className="hero">
+            <div className="hero-inner">
+              <div>
+                <h1 className="hero-title">Know where waste goes before it hits the bin.</h1>
+                <p className="hero-sub">
+                  Snap or upload any item and get an instant AI sort: e-waste, metal, organic, or plastic. Powered by a ResNet50 &amp; ViT-B/16 weighted ensemble for homes, schools, and campuses.
+                </p>
+                <div className="hero-ctas">
+                  <button type="button" className="eco-btn mint" onClick={() => setCameraOpen(true)}>
+                    <Camera size={18} /> Classify an item
+                  </button>
+                  <button type="button" className="eco-btn forest-soft" onClick={() => goToSection("categories")}>
+                    See categories
+                  </button>
+                </div>
+              </div>
+
+              <div className="showcase-card" aria-label="Live classification preview">
+                <div className="showcase-eyebrow">Classify an item</div>
+                <div className="showcase-search">{heroPreview.item}</div>
+
+                <div className="showcase-result">
+                  <div className="sr-title">
+                    <span className="sr-dot" style={{ background: COLORS[heroPreview.label] || "#2563eb" }} />
+                    <span>{heroPreview.label === "plastic" ? "Recyclable" : heroPreview.label}</span>
+                  </div>
+                  <p className="sr-tip">{heroPreview.tip}</p>
+                  <div className="sr-conf-label">
+                    <span>Confidence {Math.round(heroPreview.confidence * 100)}%</span>
+                    <span style={{ color: "var(--text-muted)", fontWeight: 600 }}>{heroPreview.label}</span>
+                  </div>
+                  <div className="sr-track">
+                    <div
+                      className="sr-fill"
+                      style={{
+                        width: `${Math.min(100, Math.round(heroPreview.confidence * 100))}%`,
+                        background: COLORS[heroPreview.label] || "#2563eb",
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="showcase-eyebrow" style={{ marginBottom: 4 }}>Recent</div>
+                <div className="showcase-recent-list">
+                  {heroRecent.map((item, idx) => (
+                    <div className="recent-row" key={idx}>
+                      <span className="recent-item">{item.name}</span>
+                      <span className="recent-tag" style={{ color: COLORS[item.label] || "#16a34a" }}>
+                        {BIN_LABELS[item.label] || item.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </section>
-        )}
 
-        {status === "waking" && (
-          <div className="banner warn">
-            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-            <span>Waking up the AI inference server on Render Free Tier — first scan may take ~30 seconds.</span>
-          </div>
-        )}
-        {status === "degraded" && (
-          <div className="banner warn">
-            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-            <span>Connected with partial readiness — waiting for ML model{!dbConnected && backendMode === "express" ? " and MongoDB connection" : ""}.</span>
-          </div>
-        )}
-        {!isEmbed && status === "online" && loadedModels.length === 1 && tab === "classify" && (
-          <div className="banner info">
-            <Sparkles size={15} style={{ flexShrink: 0, color: "var(--brand)" }} />
-            <span>
-              Currently serving <strong>{NAMES[loadedModels[0]] || loadedModels[0]}</strong> (INT8 ONNX). Configure <code>VIT_MODEL_URL</code> on the ML service to enable live dual-model weighted soft-voting automatically.
-            </span>
-          </div>
-        )}
+          <section id="scanner" className="section">
+            <div className="section-head">
+              <div>
+                <div className="sec-eyebrow">Live AI Scanner</div>
+                <h2>Open camera or upload a photo</h2>
+                <p>Use your live webcam/phone camera with permission, or drop an image to classify instantly.</p>
+              </div>
+              <span className="badge ok">
+                <Zap size={13} />
+                {loadedModels.length >= 2 ? "ResNet50 + ViT Ensemble" : loadedModels[0] ? `${NAMES[loadedModels[0]] || loadedModels[0]} Live` : "ONNX Engine"}
+              </span>
+            </div>
 
-        <div className="page" key={tab}>
-          {(tab === "classify" || isEmbed) && (
-            <>
-              <div className="card elevated">
-                <input ref={inp} type="file" accept="image/*" hidden onChange={(e) => pick(e.target.files?.[0])} />
-                <input ref={cam} type="file" accept="image/*" capture="environment" hidden onChange={(e) => pick(e.target.files?.[0])} />
+            {status === "waking" && (
+              <div className="notice warn">
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>Waking up the AI server on Render Free Tier — first scan may take ~30 seconds.</span>
+              </div>
+            )}
+            {status === "degraded" && (
+              <div className="notice warn">
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>Partial connection — waiting for ML model{!dbConnected && backendMode === "express" ? " and MongoDB" : ""}.</span>
+              </div>
+            )}
+            {status === "online" && loadedModels.length === 1 && (
+              <div className="notice info">
+                <Sparkles size={15} style={{ flexShrink: 0, color: "var(--forest)" }} />
+                <span>
+                  Running <strong>{NAMES[loadedModels[0]] || loadedModels[0]}</strong> INT8 ONNX. Set <code>VIT_MODEL_URL</code> on the ML service to activate dual-model weighted soft-voting automatically.
+                </span>
+              </div>
+            )}
 
-                {!preview ? (
-                  <>
-                    <div
-                      className={`dropzone ${over ? "over" : ""}`}
-                      onClick={() => inp.current.click()}
-                      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
-                      onDragLeave={() => setOver(false)}
-                      onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files?.[0]); }}
-                    >
-                      <div className="drop-icon"><ImagePlus size={32} /></div>
-                      <h2>Drop a waste photo to classify</h2>
-                      <p>Supports JPG, PNG, and WebP · instant on-device optimization</p>
-                      <div className="drop-actions" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" className="btn" onClick={() => cam.current.click()}>
-                          <Camera size={17} /> Use Camera
-                        </button>
-                        <button type="button" className="btn secondary" onClick={() => inp.current.click()}>
-                          <ImagePlus size={17} /> Choose File
-                        </button>
-                      </div>
-                      <div className="drop-foot"><ShieldCheck size={13} /> Transparent backgrounds auto-cleaned · fast mobile scan</div>
-                    </div>
+            {scannerBlock}
+          </section>
 
-                    {!isEmbed && (
-                      <div className="cat-strip">
-                        {CLASSES.map((c) => (
-                          <div className="cat-item" key={c}>
-                            <span className="cat-dot" style={{ background: COLORS[c] }} />
-                            <div>
-                              <b>{c}</b>
-                              <span>{EXAMPLES[c]}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="preview-stage">
-                    <div className="preview-frame">
-                      <img src={preview} alt="Selected waste item" />
-                      <div className="reticle">
-                        <span className="tl" /><span className="tr" /><span className="bl" /><span className="br" />
-                      </div>
-                      {loading && (
-                        <div className="scan-overlay">
-                          <div className="scan-beam" />
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="verdict-eyebrow" style={{ marginBottom: 4 }}>Ready for analysis</div>
-                      <h3 className="file-meta-title">{file?.name}</h3>
-                      <div className="file-meta-pills">
-                        <span className="badge neutral mono">{((file?.size || 0) / 1024).toFixed(0)} KB</span>
-                        <span className="badge neutral">224×224 normalized</span>
-                      </div>
-                      <div className="action-row">
-                        <button className="btn" onClick={classify} disabled={loading}>
-                          {loading ? <span className="spin" /> : <Wand2 size={17} />}
-                          {loading ? "Analyzing…" : "Classify Waste"}
-                        </button>
-                        <button className="btn secondary" onClick={() => cam.current.click()} disabled={loading}>
-                          <Camera size={16} /> Retake
-                        </button>
-                        <button
-                          className="btn danger-ghost"
-                          onClick={() => { setPreview(null); setFile(null); setData(null); setFbState("idle"); setError(""); }}
-                        >
-                          <X size={16} /> Clear
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {error && (
-                  <div className="error-box">
-                    <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-                    <span>{error}</span>
-                  </div>
-                )}
+          <section id="categories" className="section-alt">
+            <div className="section">
+              <div className="section-head">
+                <div>
+                  <div className="sec-eyebrow">Supported Categories</div>
+                  <h2>Four waste streams, clear bin rules</h2>
+                  <p>Know immediately which bin each item belongs to and how to prepare it before disposal.</p>
+                </div>
               </div>
 
-              {data && final && (
-                <>
-                  <div
-                    className="card elevated verdict-card"
-                    style={{ "--accent-soft": `${COLORS[final.label] || "#1f7a4c"}1c` }}
-                  >
-                    <GaugeRing value={final.confidence} color={COLORS[final.label] || "#1f7a4c"} />
-                    <div className="verdict-body">
-                      <div className="verdict-eyebrow">
-                        {hasBothModels ? "Weighted Ensemble Verdict" : "Classification Verdict"}
+              <div className="grid-4">
+                {CLASSES.map((c) => (
+                  <div className="cat-card" key={c}>
+                    <div className="cat-card-top">
+                      <div className="cat-swatch" style={{ background: COLORS[c] }}>
+                        <Recycle size={20} />
                       </div>
-                      <div className="verdict-title" style={{ color: COLORS[final.label] || "var(--brand)" }}>
-                        {final.label}
-                      </div>
-
-                      <div className="badge-row">
-                        <span className={`badge ${hasBothModels ? (final.agree ? "ok" : "warn") : "ok"}`}>
-                          {hasBothModels ? (
-                            <>
-                              {final.agree ? <CheckCircle2 size={13} /> : <Scale size={13} />}
-                              {final.agree ? "Both models agree" : "Models split · soft-vote decided"}
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle2 size={13} />
-                              {NAMES[data.results[0]?.model] || data.results[0]?.model} · {data.results[0]?.quantized ? "INT8 ONNX" : data.results[0]?.runtime || "cpu"}
-                            </>
-                          )}
-                        </span>
-                        {typeof data.results?.[0]?.latency_ms === "number" && (
-                          <span className="badge neutral mono">{data.results.reduce((s, r) => s + (r.latency_ms || 0), 0).toFixed(0)} ms</span>
-                        )}
-                        {final.confidence < 0.65 && (
-                          <span className="badge warn"><AlertTriangle size={13} /> Low confidence — verify manually</span>
-                        )}
-                      </div>
-
-                      {hasBothModels && (
-                        <div className="contrib-wrap">
-                          <div className="contrib-bar">
-                            {data.results.map((r) => (
-                              <div
-                                key={r.model}
-                                className="contrib-seg"
-                                style={{
-                                  width: `${(final.weights_used?.[r.model] || 0) * 100}%`,
-                                  background: MC[r.model] || "#178a5d",
-                                }}
-                              />
-                            ))}
-                          </div>
-                          <div className="contrib-list">
-                            {data.results.map((r) => (
-                              <span key={r.model} className="contrib-chip mono">
-                                <span className="cat-dot" style={{ background: MC[r.model] || "#178a5d" }} />
-                                {NAMES[r.model] || r.model} {((final.weights_used?.[r.model] || 0) * 100).toFixed(1)}% → {r.label} ({pct(r.confidence)})
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="directive-box" style={{ borderLeftColor: COLORS[final.label] || "var(--brand)" }}>
-                        <Recycle size={18} style={{ flexShrink: 0, marginTop: 2, color: COLORS[final.label] || "var(--brand)" }} />
-                        <div><b>Disposal directive: </b>{TIPS[final.label]}</div>
-                      </div>
-
-                      <div className="feedback-bar">
-                        {fbState === "sent" ? (
-                          <span className="fb-done">
-                            <CheckCircle2 size={15} /> Feedback recorded{backendMode === "ml-direct" ? " in browser history." : " in MongoDB."}
-                          </span>
-                        ) : fbState === "no-db" ? (
-                          <span className="fb-warn">
-                            <AlertTriangle size={15} /> Feedback skipped — database is currently offline.
-                          </span>
-                        ) : (
-                          <>
-                            <div className="fb-row">
-                              <span>Was this prediction accurate?</span>
-                              <button type="button" className="fb-btn ok" disabled={fbState === "sending"} onClick={() => sendFeedback(true)}>
-                                <ThumbsUp size={13} /> Accurate
-                              </button>
-                              <button type="button" className="fb-btn bad" disabled={fbState === "sending"} onClick={() => setFbState("correcting")}>
-                                <ThumbsDown size={13} /> Incorrect
-                              </button>
-                            </div>
-                            {fbState === "correcting" && (
-                              <div className="fb-form">
-                                <select value={actualLabel} onChange={(e) => setActualLabel(e.target.value)}>
-                                  {FEEDBACK_CLASSES.map((c) => <option key={c} value={c}>Actual: {c}</option>)}
-                                </select>
-                                <input
-                                  type="text"
-                                  placeholder="Optional note…"
-                                  value={fbComment}
-                                  onChange={(e) => setFbComment(e.target.value)}
-                                  maxLength={200}
-                                />
-                                <button type="button" className="btn sm" onClick={() => sendFeedback(false)}>Save</button>
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
+                      <span className="cat-bin">{BIN_SHORT[c]}</span>
                     </div>
+                    <h3>{c}</h3>
+                    <div className="ex">{EXAMPLES[c]}</div>
+                    <p>{TIPS[c]}</p>
                   </div>
-
-                  <div className={data.results.length >= 2 ? "grid-2" : ""} style={data.results.length === 1 ? { marginTop: 18 } : undefined}>
-                    {data.results.map((m) => (
-                      <div className="card" key={m.model}>
-                        <div className="card-head">
-                          <div>
-                            <h3>{NAMES[m.model] || m.model}</h3>
-                            <p className="card-sub">
-                              Macro F1 {m.test_macro_f1}
-                              {typeof m.latency_ms === "number" ? ` · ${m.latency_ms} ms` : ""}
-                              {typeof final.weights_used?.[m.model] === "number" ? ` · ${(final.weights_used[m.model] * 100).toFixed(1)}% weight` : ""}
-                            </p>
-                          </div>
-                          <span className="badge neutral">{m.quantized ? "INT8 ONNX" : m.runtime || "cpu"}</span>
-                        </div>
-                        <div className="model-pred-line">
-                          <span className="model-pred-label" style={{ color: COLORS[m.label] }}>{m.label}</span>
-                          <span className="model-pred-conf" style={{ color: COLORS[m.label] }}>{pct(m.confidence)}</span>
-                        </div>
-                        {CLASSES.map((c) => {
-                          const isWin = c === m.label;
-                          return (
-                            <div className="prob-row" key={c}>
-                              <div className="prob-top">
-                                <span className={`prob-name ${isWin ? "win" : ""}`}>
-                                  <span className="cat-dot" style={{ background: COLORS[c] }} />
-                                  {c}
-                                </span>
-                                <span className="mono" style={{ fontWeight: isWin ? 700 : 500, color: isWin ? "var(--text)" : "var(--text-muted)" }}>
-                                  {pct(m.probabilities?.[c])}
-                                </span>
-                              </div>
-                              <div className="prob-track">
-                                <div className="prob-fill" style={{ width: `${(m.probabilities?.[c] || 0) * 100}%`, background: COLORS[c] }} />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-
-                  {hasBothModels && !isEmbed && (
-                    <div className="card" style={{ marginTop: 18 }}>
-                      <div className="card-head">
-                        <div>
-                          <h3>Class-Wise Ensemble Comparison</h3>
-                          <p className="card-sub">Probability output from ResNet50, ViT-B/16, and the weighted ensemble (%)</p>
-                        </div>
-                      </div>
-                      <div style={{ height: 280 }}>
-                        <ResponsiveContainer>
-                          <BarChart data={cmpData}>
-                            <CartesianGrid stroke={gridStroke} strokeDasharray="3 3" vertical={false} />
-                            <XAxis dataKey="name" stroke={axisColor} tickLine={false} axisLine={false} />
-                            <YAxis stroke={axisColor} unit="%" tickLine={false} axisLine={false} />
-                            <Tooltip contentStyle={tooltipStyle} />
-                            <Legend />
-                            <Bar dataKey="ResNet50" fill={MC.resnet50} radius={[6, 6, 0, 0]} />
-                            <Bar dataKey="ViT-B/16" fill={MC.vit} radius={[6, 6, 0, 0]} />
-                            <Bar dataKey="Ensemble" fill={MC.ensemble} radius={[6, 6, 0, 0]} />
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          {!isEmbed && tab === "dashboard" && (
-            <>
-              <div className="kpi-grid">
-                <KpiCard icon={Activity} color="#178a5d" label="Total Scans" hint={backendMode === "ml-direct" ? "Stored in browser" : "Aggregated in MongoDB"}>
-                  <Count to={totalCount} />
-                </KpiCard>
-                <KpiCard icon={Target} color="#0b7fab" label="Ensemble Agreement" hint={`${stats?.dualModelCount || 0} dual-model scans`}>
-                  {typeof stats?.agreeRate === "number" ? <Count to={stats.agreeRate * 100} suffix="%" /> : "N/A"}
-                </KpiCard>
-                <KpiCard icon={CheckCircle2} color="#1f7a4c" label="Tester Accuracy" hint={`${stats?.feedbackTotal || 0} feedback ratings`}>
-                  {stats?.feedbackTotal ? <Count to={stats.feedbackCorrectRate * 100} suffix="%" /> : "—"}
-                </KpiCard>
-                <KpiCard icon={Layers} color={COLORS[topClass] || "#6d4aff"} label="Top Category" hint="Most frequently detected">
-                  <span style={{ textTransform: "capitalize", display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    {topClass !== "-" && <span className="cat-dot" style={{ background: COLORS[topClass], width: 12, height: 12 }} />}
-                    {topClass}
-                  </span>
-                </KpiCard>
+                ))}
               </div>
+            </div>
+          </section>
 
-              <div className="grid-2">
-                <div className="card">
-                  <div className="card-head">
-                    <div>
-                      <h3>Class Distribution</h3>
-                      <p className="card-sub">Final ensemble verdict share across categories</p>
-                    </div>
+          <section id="how-it-works" className="section">
+            <div className="section-head">
+              <div>
+                <div className="sec-eyebrow">How It Works</div>
+                <h2>From photo to sorted bin in seconds</h2>
+              </div>
+              <button type="button" className="eco-btn forest sm" onClick={() => setTab("models")}>
+                View Model Lab <ArrowRight size={15} />
+              </button>
+            </div>
+
+            <div className="grid-3">
+              <div className="step-card">
+                <div className="step-num">01</div>
+                <h3>Capture or Upload</h3>
+                <p>Open the live in-browser camera with permission or upload any JPG/PNG/WebP image. Frames are resized &amp; EXIF-corrected automatically.</p>
+              </div>
+              <div className="step-card">
+                <div className="step-num">02</div>
+                <h3>Weighted Ensemble Inference</h3>
+                <p>ResNet50 (CNN, 50.2%) and ViT-B/16 (Transformer, 49.8%) evaluate class probabilities and combine via weighted soft-voting.</p>
+              </div>
+              <div className="step-card">
+                <div className="step-num">03</div>
+                <h3>Actionable Guidance &amp; Analytics</h3>
+                <p>Get the predicted waste stream, confidence score, recycling instruction, and save tester feedback to track real-world accuracy.</p>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* DASHBOARD VIEW */}
+      {!isEmbed && tab === "dashboard" && (
+        <>
+          <div className="page-banner">
+            <div className="page-banner-inner">
+              <div>
+                <div className="banner-eyebrow">Live Telemetry</div>
+                <h1>Analytics Dashboard</h1>
+                <p>Real-time class distribution, ensemble agreement, confidence averages, and human tester accuracy.</p>
+              </div>
+              <div className="banner-chips">
+                <span className="dark-chip"><ShieldCheck size={13} />{backendMode === "ml-direct" ? "Browser History" : "MongoDB Sync"}</span>
+                <button type="button" className="eco-btn mint sm" onClick={() => goToSection("scanner")}>
+                  <Camera size={14} /> New Scan
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <main className="section compact">
+            <div className="grid-4">
+              <KpiCard icon={Activity} color="#16a34a" label="Total Scans" hint={backendMode === "ml-direct" ? "Saved in browser" : "Aggregated in MongoDB"}>
+                <Count to={totalCount} />
+              </KpiCard>
+              <KpiCard icon={Target} color="#2563eb" label="Ensemble Agreement" hint={`${stats?.dualModelCount || 0} dual-model scans`}>
+                {typeof stats?.agreeRate === "number" ? <Count to={stats.agreeRate * 100} suffix="%" /> : "N/A"}
+              </KpiCard>
+              <KpiCard icon={CheckCircle2} color="#14633a" label="Tester Accuracy" hint={`${stats?.feedbackTotal || 0} feedback ratings`}>
+                {stats?.feedbackTotal ? <Count to={stats.feedbackCorrectRate * 100} suffix="%" /> : "—"}
+              </KpiCard>
+              <KpiCard icon={Layers} color={COLORS[topClass] || "#2563eb"} label="Top Category" hint="Most detected class">
+                <span style={{ textTransform: "capitalize" }}>{topClass}</span>
+              </KpiCard>
+            </div>
+
+            <div className="grid-2">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Class Distribution</h3>
+                    <p className="card-sub">Share of final ensemble verdicts across waste streams</p>
                   </div>
-                  {hasPieData ? (
-                    <div style={{ height: 270 }}>
-                      <ResponsiveContainer>
-                        <PieChart>
-                          <Pie data={pieData} dataKey="value" innerRadius={66} outerRadius={102} paddingAngle={4} stroke="none">
-                            {CLASSES.map((c) => <Cell key={c} fill={COLORS[c]} />)}
-                          </Pie>
-                          <Tooltip contentStyle={tooltipStyle} />
-                          <Legend />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                  ) : (
-                    <div className="empty-state">
-                      <div className="empty-icon"><Layers size={22} /></div>
-                      <b>No classifications yet</b>
-                      <p>Scan your first item to populate the distribution chart.</p>
-                      <button className="btn sm" onClick={() => setTab("classify")}>Open Scanner</button>
-                    </div>
-                  )}
                 </div>
-
-                <div className="card">
-                  <div className="card-head">
-                    <div>
-                      <h3>Average Confidence</h3>
-                      <p className="card-sub">Mean softmax confidence per active model</p>
-                    </div>
-                  </div>
-                  {activeConfBars.length > 0 ? (
-                    <div style={{ height: 270 }}>
-                      <ResponsiveContainer>
-                        <BarChart data={activeConfBars}>
-                          <CartesianGrid stroke={gridStroke} strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="name" stroke={axisColor} tickLine={false} axisLine={false} />
-                          <YAxis stroke={axisColor} domain={[0, 100]} unit="%" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={tooltipStyle} />
-                          <Bar dataKey="value" radius={[8, 8, 0, 0]} maxBarSize={68}>
-                            {activeConfBars.map((b) => <Cell key={b.key} fill={MC[b.key] || "#178a5d"} />)}
-                          </Bar>
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  ) : (
-                    <div className="empty-state">
-                      <div className="empty-icon"><Activity size={22} /></div>
-                      <b>Awaiting scan data</b>
-                      <p>Confidence metrics appear automatically after your first scan.</p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="card">
-                  <div className="card-head">
-                    <div>
-                      <h3>7-Day Activity</h3>
-                      <p className="card-sub">Daily scan volume (UTC calendar days)</p>
-                    </div>
-                  </div>
+                {hasPieData ? (
                   <div style={{ height: 270 }}>
                     <ResponsiveContainer>
-                      <AreaChart data={stats?.timeline || []}>
-                        <defs>
-                          <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#178a5d" stopOpacity={0.38} />
-                            <stop offset="100%" stopColor="#178a5d" stopOpacity={0.02} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid stroke={gridStroke} strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="date" stroke={axisColor} tickLine={false} axisLine={false} />
-                        <YAxis stroke={axisColor} allowDecimals={false} tickLine={false} axisLine={false} />
+                      <PieChart>
+                        <Pie data={pieData} dataKey="value" innerRadius={64} outerRadius={100} paddingAngle={4} stroke="none">
+                          {CLASSES.map((c) => <Cell key={c} fill={COLORS[c]} />)}
+                        </Pie>
                         <Tooltip contentStyle={tooltipStyle} />
-                        <Area type="monotone" dataKey="count" stroke="#178a5d" strokeWidth={2.5} fill="url(#areaGrad)" />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div className="card">
-                  <div className="card-head">
-                    <div>
-                      <h3>Per-Class F1 Radar</h3>
-                      <p className="card-sub">Reference benchmark across {bench?.test_split_size || 1473} held-out test images</p>
-                    </div>
-                  </div>
-                  <div style={{ height: 270 }}>
-                    <ResponsiveContainer>
-                      <RadarChart
-                        data={CLASSES.map((c, i) => ({
-                          c,
-                          ResNet50: bench?.models?.resnet50?.per_class_f1?.[i] || 0,
-                          "ViT-B/16": bench?.models?.vit?.per_class_f1?.[i] || 0,
-                        }))}
-                      >
-                        <PolarGrid stroke={gridStroke} />
-                        <PolarAngleAxis dataKey="c" stroke={axisColor} />
-                        <Radar dataKey="ResNet50" stroke={MC.resnet50} fill={MC.resnet50} fillOpacity={0.28} />
-                        <Radar dataKey="ViT-B/16" stroke={MC.vit} fill={MC.vit} fillOpacity={0.22} />
                         <Legend />
-                        <Tooltip contentStyle={tooltipStyle} />
-                      </RadarChart>
+                      </PieChart>
                     </ResponsiveContainer>
                   </div>
+                ) : (
+                  <div className="empty-state">
+                    <div className="empty-icon"><Layers size={22} /></div>
+                    <b>No scans recorded yet</b>
+                    <p>Classify an item to populate your analytics charts.</p>
+                    <button type="button" className="eco-btn mint sm" onClick={() => goToSection("scanner")}>Open Scanner</button>
+                  </div>
+                )}
+              </div>
+
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Average Confidence</h3>
+                    <p className="card-sub">Mean softmax confidence per active model</p>
+                  </div>
+                </div>
+                {activeConfBars.length > 0 ? (
+                  <div style={{ height: 270 }}>
+                    <ResponsiveContainer>
+                      <BarChart data={activeConfBars}>
+                        <CartesianGrid stroke="rgba(13,59,38,0.08)" strokeDasharray="3 3" vertical={false} />
+                        <XAxis dataKey="name" stroke="#65786d" tickLine={false} axisLine={false} />
+                        <YAxis stroke="#65786d" domain={[0, 100]} unit="%" tickLine={false} axisLine={false} />
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Bar dataKey="value" radius={[8, 8, 0, 0]} maxBarSize={68}>
+                          {activeConfBars.map((b) => <Cell key={b.key} fill={MC[b.key] || "#14633a"} />)}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div className="empty-state">
+                    <div className="empty-icon"><Activity size={22} /></div>
+                    <b>Awaiting scan data</b>
+                    <p>Confidence stats appear after your first classification.</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>7-Day Activity</h3>
+                    <p className="card-sub">Daily scan volume (UTC calendar days)</p>
+                  </div>
+                </div>
+                <div style={{ height: 270 }}>
+                  <ResponsiveContainer>
+                    <AreaChart data={stats?.timeline || []}>
+                      <defs>
+                        <linearGradient id="ecoArea" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#16a34a" stopOpacity={0.35} />
+                          <stop offset="100%" stopColor="#16a34a" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid stroke="rgba(13,59,38,0.08)" strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="date" stroke="#65786d" tickLine={false} axisLine={false} />
+                      <YAxis stroke="#65786d" allowDecimals={false} tickLine={false} axisLine={false} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Area type="monotone" dataKey="count" stroke="#16a34a" strokeWidth={2.5} fill="url(#ecoArea)" />
+                    </AreaChart>
+                  </ResponsiveContainer>
                 </div>
               </div>
-            </>
-          )}
 
-          {!isEmbed && tab === "history" && (
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Per-Class F1 Radar</h3>
+                    <p className="card-sub">Reference evaluation on {bench?.test_split_size || 1473} test images</p>
+                  </div>
+                </div>
+                <div style={{ height: 270 }}>
+                  <ResponsiveContainer>
+                    <RadarChart
+                      data={CLASSES.map((c, i) => ({
+                        c,
+                        ResNet50: bench?.models?.resnet50?.per_class_f1?.[i] || 0,
+                        "ViT-B/16": bench?.models?.vit?.per_class_f1?.[i] || 0,
+                      }))}
+                    >
+                      <PolarGrid stroke="rgba(13,59,38,0.12)" />
+                      <PolarAngleAxis dataKey="c" stroke="#65786d" />
+                      <Radar dataKey="ResNet50" stroke={MC.resnet50} fill={MC.resnet50} fillOpacity={0.28} />
+                      <Radar dataKey="ViT-B/16" stroke={MC.vit} fill={MC.vit} fillOpacity={0.22} />
+                      <Legend />
+                      <Tooltip contentStyle={tooltipStyle} />
+                    </RadarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+          </main>
+        </>
+      )}
+
+      {/* HISTORY VIEW */}
+      {!isEmbed && tab === "history" && (
+        <>
+          <div className="page-banner">
+            <div className="page-banner-inner">
+              <div>
+                <div className="banner-eyebrow">Scan Archive</div>
+                <h1>Prediction History</h1>
+                <p>Search, filter, and audit every waste scan with ensemble votes and feedback ratings.</p>
+              </div>
+            </div>
+          </div>
+
+          <main className="section compact">
             <div className="card elevated">
               <div className="table-toolbar">
                 <div className="filter-pills">
                   {["all", ...CLASSES].map((f) => (
                     <button key={f} className={`filter-pill ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)}>
-                      {f !== "all" && <span className="cat-dot" style={{ background: filter === f ? "#fff" : COLORS[f], width: 7, height: 7 }} />}
                       <span>{f}</span>
                       <span className="pill-count">{classCountsMap[f] ?? 0}</span>
                     </button>
@@ -1145,7 +1272,7 @@ export default function App() {
                       onChange={(e) => setSearch(e.target.value)}
                     />
                   </div>
-                  <button className="btn danger-ghost sm" onClick={clearHistory}>
+                  <button type="button" className="eco-btn danger-outline sm" onClick={clearHistory}>
                     <Trash2 size={14} /> Clear
                   </button>
                 </div>
@@ -1168,7 +1295,7 @@ export default function App() {
                       <th>ViT-B/16</th>
                       <th>Agreement</th>
                       <th>Feedback</th>
-                      <th>Timestamp</th>
+                      <th>Time</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1179,35 +1306,23 @@ export default function App() {
                       const agr = h.singleModel || (h.results?.length || 0) < 2 ? "Single" : h.agree ? "Agree" : "Split";
                       return (
                         <tr key={h._id || i}>
-                          <td style={{ fontWeight: 600, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{h.filename}</td>
-                          <td>
-                            <span className="class-chip" style={{ background: COLORS[f?.label] || "var(--brand)" }}>
-                              {f?.label || "—"}
-                            </span>
-                          </td>
+                          <td style={{ fontWeight: 600 }}>{h.filename}</td>
+                          <td><span className="class-chip" style={{ background: COLORS[f?.label] || "var(--forest)" }}>{f?.label || "—"}</span></td>
                           <td>
                             <div className="mini-conf mono">
                               <span>{f ? pct(f.confidence, 0) : "—"}</span>
-                              <span className="mini-bar">
-                                <i style={{ width: `${(f?.confidence || 0) * 100}%`, background: COLORS[f?.label] || "var(--brand)" }} />
-                              </span>
+                              <span className="mini-bar"><i style={{ width: `${(f?.confidence || 0) * 100}%`, background: COLORS[f?.label] || "var(--forest)" }} /></span>
                             </div>
                           </td>
                           <td className="mono">{r ? `${r.label} ${pct(r.confidence, 0)}` : "—"}</td>
                           <td className="mono">{v ? `${v.label} ${pct(v.confidence, 0)}` : "—"}</td>
-                          <td>
-                            <span className={`badge ${agr === "Split" ? "warn" : agr === "Agree" ? "ok" : "neutral"}`}>
-                              {agr}
-                            </span>
-                          </td>
+                          <td><span className={`badge ${agr === "Split" ? "warn" : agr === "Agree" ? "ok" : "neutral"}`}>{agr}</span></td>
                           <td>
                             {h.feedback ? (
                               <span className={`badge ${h.feedback.isCorrect ? "ok" : "warn"}`}>
                                 {h.feedback.isCorrect ? "✓ Correct" : `✕ ${h.feedback.actualLabel || "?"}`}
                               </span>
-                            ) : (
-                              <span style={{ color: "var(--text-muted)" }}>—</span>
-                            )}
+                            ) : "—"}
                           </td>
                           <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{new Date(h.createdAt).toLocaleString()}</td>
                         </tr>
@@ -1218,131 +1333,139 @@ export default function App() {
                 {filteredHistory.length === 0 && (
                   <div className="empty-state">
                     <div className="empty-icon"><History size={22} /></div>
-                    <b>{history.length === 0 ? "No predictions recorded yet" : "No matching results"}</b>
-                    <p>{history.length === 0 ? "Classify an image to start building your scan history." : "Try clearing your search or category filter."}</p>
+                    <b>{history.length === 0 ? "No scans recorded yet" : "No matching scans"}</b>
+                    <p>{history.length === 0 ? "Capture or upload a photo to build your history." : "Try another search or category filter."}</p>
                     {history.length === 0 && (
-                      <button className="btn sm" onClick={() => setTab("classify")}>Scan an Image</button>
+                      <button type="button" className="eco-btn mint sm" onClick={() => goToSection("scanner")}>Open Scanner</button>
                     )}
                   </div>
                 )}
               </div>
             </div>
-          )}
+          </main>
+        </>
+      )}
 
-          {!isEmbed && tab === "models" && (
-            <>
-              <div className="grid-2" style={{ marginTop: 0 }}>
-                {Object.entries(bench?.models || {}).map(([k, m]) => (
-                  <div className="card elevated" key={k}>
-                    <div className="card-head">
-                      <div>
-                        <h3>{m.display_name || NAMES[k] || k}</h3>
-                        <p className="card-sub">
-                          {m.architecture}
-                          {m.model_size_mb ? ` · ${m.model_size_mb} MB` : ""}
-                        </p>
-                      </div>
-                      <span className={`badge ${m.loaded ? "ok" : "neutral"}`}>
-                        <span className={`status-dot ${m.loaded ? "" : "off"}`} style={{ width: 6, height: 6, boxShadow: "none" }} />
-                        {m.loaded ? `Live · ${m.quantized ? "INT8 ONNX" : m.runtime}` : "Standby"}
-                      </span>
+      {/* MODELS VIEW */}
+      {!isEmbed && tab === "models" && (
+        <>
+          <div className="page-banner">
+            <div className="page-banner-inner">
+              <div>
+                <div className="banner-eyebrow">Architecture Lab</div>
+                <h1>Models &amp; Ensemble</h1>
+                <p>Live ONNX runtime status, validation F1 scores, and weighted soft-voting architecture.</p>
+              </div>
+            </div>
+          </div>
+
+          <main className="section compact">
+            <div className="grid-2" style={{ marginTop: 0 }}>
+              {Object.entries(bench?.models || {}).map(([k, m]) => (
+                <div className="card elevated" key={k}>
+                  <div className="card-head">
+                    <div>
+                      <h3>{m.display_name || NAMES[k] || k}</h3>
+                      <p className="card-sub">
+                        {m.architecture}
+                        {m.model_size_mb ? ` · ${m.model_size_mb} MB` : ""}
+                      </p>
                     </div>
+                    <span className={`badge ${m.loaded ? "ok" : "neutral"}`}>
+                      {m.loaded ? `Live · ${m.quantized ? "INT8 ONNX" : m.runtime}` : "Standby"}
+                    </span>
+                  </div>
 
-                    <div className="stat-pair">
-                      <div className="stat-tile">
-                        <span>Test Accuracy</span>
-                        <b><Count to={(m.test_accuracy || 0) * 100} dec={2} suffix="%" /></b>
-                      </div>
-                      <div className="stat-tile">
-                        <span>Macro F1 · Weight</span>
-                        <b>{m.test_macro_f1}</b>
-                      </div>
+                  <div className="stat-pair">
+                    <div className="stat-tile">
+                      <span>Test Accuracy</span>
+                      <b><Count to={(m.test_accuracy || 0) * 100} dec={2} suffix="%" /></b>
                     </div>
+                    <div className="stat-tile">
+                      <span>Macro F1</span>
+                      <b>{m.test_macro_f1}</b>
+                    </div>
+                  </div>
 
-                    <div className="prob-row" style={{ marginBottom: 16 }}>
+                  <div className="prob-row" style={{ marginBottom: 16 }}>
+                    <div className="prob-top">
+                      <span className="prob-name win">Ensemble Weight</span>
+                      <span className="mono" style={{ fontWeight: 700 }}>{m.loaded ? `${(m.normalized_weight * 100).toFixed(1)}%` : "0.0%"}</span>
+                    </div>
+                    <div className="prob-track">
+                      <div className="prob-fill" style={{ width: `${m.loaded ? m.normalized_weight * 100 : 0}%`, background: MC[k] || "var(--forest)" }} />
+                    </div>
+                  </div>
+
+                  {CLASSES.map((c, i) => (
+                    <div className="prob-row" key={c}>
                       <div className="prob-top">
-                        <span className="prob-name win">Ensemble Contribution Weight</span>
-                        <span className="mono" style={{ fontWeight: 700 }}>{m.loaded ? `${(m.normalized_weight * 100).toFixed(1)}%` : "0.0%"}</span>
+                        <span className="prob-name"><span className="cat-dot" style={{ background: COLORS[c] }} />{c} F1</span>
+                        <span className="mono">{m.per_class_f1?.[i] ?? "—"}</span>
                       </div>
                       <div className="prob-track">
-                        <div className="prob-fill" style={{ width: `${m.loaded ? m.normalized_weight * 100 : 0}%`, background: MC[k] || "var(--brand)" }} />
+                        <div className="prob-fill" style={{ width: `${(m.per_class_f1?.[i] || 0) * 100}%`, background: COLORS[c] }} />
                       </div>
                     </div>
-
-                    {CLASSES.map((c, i) => (
-                      <div className="prob-row" key={c}>
-                        <div className="prob-top">
-                          <span className="prob-name">
-                            <span className="cat-dot" style={{ background: COLORS[c] }} />
-                            {c} F1
-                          </span>
-                          <span className="mono">{m.per_class_f1?.[i] ?? "—"}</span>
-                        </div>
-                        <div className="prob-track">
-                          <div className="prob-fill" style={{ width: `${(m.per_class_f1?.[i] || 0) * 100}%`, background: COLORS[c] }} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-
-              <div className="card" style={{ marginTop: 18 }}>
-                <div className="card-head">
-                  <div>
-                    <h3>Weighted Soft-Voting Pipeline</h3>
-                    <p className="card-sub">Both active models contribute their full 4-class probability distributions into a single calibrated verdict.</p>
-                  </div>
-                  <span className="badge ok"><Sparkles size={13} /> Soft-Vote Ensemble</span>
+                  ))}
                 </div>
+              ))}
+            </div>
 
-                <div className="pipeline">
-                  <div className="pipe-node">
-                    <b>1. Preprocessed Image</b>
-                    <span>EXIF fix · White alpha · 224×224</span>
-                  </div>
-                  <ArrowRight size={18} className="pipe-arrow" />
-                  <div className="pipe-node">
-                    <b>2. Parallel Inference</b>
-                    <span>ResNet50 (50.2%) + ViT (49.8%)</span>
-                  </div>
-                  <ArrowRight size={18} className="pipe-arrow" />
-                  <div className="pipe-node highlight">
-                    <b>3. Weighted Soft-Vote</b>
-                    <span>Combine class probabilities</span>
-                  </div>
-                  <ArrowRight size={18} className="pipe-arrow" />
-                  <div className="pipe-node">
-                    <b>4. Final Verdict</b>
-                    <span>Confidence + Recycling Action</span>
-                  </div>
-                </div>
-
-                <div className="formula-box">
-                  P_ensemble(c) = (w_resnet50 · P_resnet50(c) + w_vit · P_vit(c)) / (w_resnet50 + w_vit)
+            <div className="card" style={{ marginTop: 18 }}>
+              <div className="card-head">
+                <div>
+                  <h3>Weighted Soft-Voting Pipeline</h3>
+                  <p className="card-sub">Both models combine full class probabilities into one calibrated verdict.</p>
                 </div>
               </div>
-            </>
-          )}
-        </div>
-      </main>
+              <div className="pipeline">
+                <div className="pipe-node"><b>1. Preprocess</b><span>EXIF fix · White alpha · 224×224</span></div>
+                <ArrowRight size={18} className="pipe-arrow" />
+                <div className="pipe-node"><b>2. Dual Inference</b><span>ResNet50 (50.2%) + ViT (49.8%)</span></div>
+                <ArrowRight size={18} className="pipe-arrow" />
+                <div className="pipe-node highlight"><b>3. Soft-Vote</b><span>Weighted probability average</span></div>
+                <ArrowRight size={18} className="pipe-arrow" />
+                <div className="pipe-node"><b>4. Bin Verdict</b><span>Confidence + disposal guide</span></div>
+              </div>
+              <div className="formula-box">
+                P_ensemble(c) = (w_resnet50 · P_resnet50(c) + w_vit · P_vit(c)) / (w_resnet50 + w_vit)
+              </div>
+            </div>
+          </main>
+        </>
+      )}
 
       {!isEmbed && (
-        <footer className="app-footer">
-          <span>WasteAI · ResNet50 &amp; ViT-B/16 Weighted Soft-Vote Ensemble</span>
-          <span>Built by Prince Kumar · B.Tech CSE (AI/ML)</span>
+        <footer className="site-footer">
+          <div className="footer-inner">
+            <span>WasteAI · ResNet50 &amp; ViT-B/16 Smart Waste Classifier</span>
+            <span>Built by Prince Kumar · B.Tech CSE (AI/ML)</span>
+          </div>
         </footer>
       )}
 
       {!isEmbed && (
         <nav className="mobile-dock" aria-label="Mobile navigation">
-          {nav.map(([k, l, I]) => (
+          {dockNav.map(([k, l, I]) => (
             <button key={k} className={`dock-btn ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>
               <I size={19} />
               <span>{l}</span>
             </button>
           ))}
         </nav>
+      )}
+
+      {/* REAL LIVE CAMERA MODAL (getUserMedia with permission!) */}
+      {cameraOpen && (
+        <CameraModal
+          onCapture={(capturedFile) => {
+            setCameraOpen(false);
+            pick(capturedFile, true);
+          }}
+          onClose={() => setCameraOpen(false)}
+          onFallbackFile={() => inp.current?.click()}
+        />
       )}
     </div>
   );
