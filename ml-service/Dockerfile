@@ -10,9 +10,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements-api.txt .
-RUN pip install --upgrade pip && pip install -r requirements-api.txt
+RUN pip install --root-user-action=ignore --upgrade pip && \
+    pip install --root-user-action=ignore -r requirements-api.txt
 
 COPY classes.json main.py onnx_runner.py ./
+COPY static/ ./static/
 
 # Optional build-time download of quantized ONNX models
 ARG RESNET_MODEL_URL=""

@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f6b45" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="WasteAI" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <title>Waste Classifier AI — ResNet50 &amp; ViT</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #dfe8dc; --panel: #f8fbf6; --bd: #c3d0bf; --tx: #1d1d1b;
+      --mu: #5f5b51; --accent: #1f6b45; --warn: #8a5a12; --warn-bg: #f6e8d3;
+      --ewaste: #7a5c99; --metal: #2b7fb8; --organic: #4f7d3a; --plastic: #c78f14;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "IBM Plex Sans", system-ui, sans-serif;
+      background: var(--bg); color: var(--tx); min-height: 100vh;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 48px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--bd);
+      border-radius: 10px; padding: 14px 18px; margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 40px; height: 40px; border-radius: 9px; }
+    .brand h1 { margin: 0; font-family: "DM Serif Display", Georgia, serif; font-weight: 400; font-size: 24px; line-height: 1.1; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--mu); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+      border-radius: 999px; font-size: 12px; font-weight: 600; background: #e3efe7; color: var(--accent);
+    }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
+    @media (min-width: 780px) { .grid { grid-template-columns: 1fr 1.15fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--bd); border-radius: 10px; padding: 20px;
+    }
+    .card h2 {
+      margin: 0 0 12px; font-size: 13px; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--mu);
+    }
+    .drop {
+      border: 2px dashed var(--bd); border-radius: 8px; padding: 26px 14px;
+      text-align: center; cursor: pointer; background: #f2f6ef; transition: border-color .2s;
+    }
+    .drop:hover, .drop.over { border-color: var(--accent); background: #eaf2e5; }
+    .drop img { max-width: 100%; max-height: 240px; border-radius: 6px; display: block; margin: 0 auto; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    button, .btn-link {
+      border: 0; padding: 10px 16px; border-radius: 6px; font-size: 14px;
+      font-weight: 600; cursor: pointer; font-family: inherit; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn-primary { background: var(--accent); color: #fff; flex: 1; }
+    .btn-primary:hover:not(:disabled) { background: #17533a; }
+    .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-ghost { background: transparent; color: var(--tx); border: 1px solid var(--bd); }
+    .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+    .verdict { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .label { font-family: "DM Serif Display", Georgia, serif; font-size: 42px; text-transform: uppercase; line-height: 1; }
+    .conf { font-family: "IBM Plex Mono", monospace; font-size: 26px; font-weight: 600; }
+    .tip {
+      margin-top: 12px; padding: 12px 14px; border-left: 4px solid var(--accent);
+      background: #eef3ea; border-radius: 4px; font-size: 13.5px; line-height: 1.5;
+    }
+    .bars { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+    .bar-head span:last-child { font-family: "IBM Plex Mono", monospace; }
+    .track { height: 10px; background: #e3e8df; border-radius: 3px; overflow: hidden; }
+    .fill { height: 100%; border-radius: 3px; transition: width .4s ease; }
+    .empty { text-align: center; color: var(--mu); padding: 38px 14px; font-size: 14px; }
+    .err { margin-top: 12px; padding: 10px 12px; background: #fae9e9; border: 1px solid #e2b4b4; color: #8c2323; border-radius: 6px; font-size: 13px; }
+    .bench { margin-top: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--bd); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--mu); }
+    .mono { font-family: "IBM Plex Mono", monospace; }
+    footer { margin-top: 18px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--mu); }
+    footer a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .hide { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="/static/icon.svg" alt="WasteAI" />
+        <div>
+          <h1>Waste Classifier AI</h1>
+          <p>E-waste · Metal · Organic · Plastic</p>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span id="statusPill" class="pill warn"><span class="dot"></span>Checking model...</span>
+        <button id="installBtn" class="btn-primary hide" style="padding:7px 12px;font-size:12px;">Install App</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Capture or Upload Image</h2>
+        <div id="dropzone" class="drop">
+          <div id="dropHint">
+            <strong style="font-size:16px;">Tap to upload or drag &amp; drop</strong>
+            <p style="margin:6px 0 0;font-size:12.5px;color:var(--mu);">JPG / PNG / WebP · auto-resized in browser</p>
+          </div>
+          <img id="preview" class="hide" alt="Waste preview" />
+        </div>
+        <input id="fileInput" type="file" accept="image/*" hidden />
+        <input id="camInput" type="file" accept="image/*" capture="environment" hidden />
+
+        <div class="actions">
+          <button type="button" class="btn-ghost" onclick="camInput.click()">Use Camera</button>
+          <button type="button" class="btn-ghost" onclick="fileInput.click()">Choose File</button>
+          <button type="button" id="scanBtn" class="btn-primary" disabled>Classify Now</button>
+        </div>
+        <div id="errorBox" class="err hide"></div>
+      </section>
+
+      <section class="card">
+        <h2>2. Classification Result</h2>
+        <div id="emptyState" class="empty">
+          Upload a photo or take a picture using your camera to classify waste and get the recycling directive.
+        </div>
+        <div id="resultBox" class="hide">
+          <div class="verdict">
+            <div id="resLabel" class="label">—</div>
+            <div id="resConf" class="conf">—</div>
+          </div>
+          <div id="resMeta" style="font-size:12px;color:var(--mu);margin-top:4px;"></div>
+          <div id="lowConfWarn" class="err hide" style="background:var(--warn-bg);border-color:#d9bf91;color:var(--warn);">
+            Low confidence — item may be outside the 4 supported categories (plastic, organic, metal, e-waste).
+          </div>
+          <div class="tip"><strong>What to do:</strong> <span id="resTip"></span></div>
+          <div id="bars" class="bars"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card bench">
+      <h2>Model Benchmark (1,473 Held-Out Test Images)</h2>
+      <table>
+        <thead>
+          <tr><th>Model</th><th>Architecture</th><th>Accuracy</th><th>Macro F1</th><th>Status</th></tr>
+        </thead>
+        <tbody id="benchBody">
+          <tr><td>ResNet50</td><td>CNN (224×224)</td><td class="mono">95.99%</td><td class="mono">0.9611</td><td id="stResnet">—</td></tr>
+          <tr><td>ViT-B/16</td><td>Transformer (224×224)</td><td class="mono">95.18%</td><td class="mono">0.9531</td><td id="stVit">—</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      <span>Built by Prince Kumar · B.Tech CSE (AI/ML)</span>
+      <span><a href="/docs" target="_blank">API Docs (Swagger)</a> · <a href="/health" target="_blank">Health JSON</a></span>
+    </footer>
+  </div>
+
+  <script>
+    const CLASSES = ["ewaste", "metal", "organic", "plastic"];
+    const COLORS = { ewaste: "#7a5c99", metal: "#2b7fb8", organic: "#4f7d3a", plastic: "#c78f14" };
+    const TIPS = {
+      ewaste: "Do not throw in household trash. Hand over to an authorized e-waste center and remove batteries first.",
+      metal: "Rinse and dry, then place in the metal/dry recycling bin.",
+      organic: "Put in the wet waste bin or compost it without plastic wrapping.",
+      plastic: "Rinse and dry, then place in the dry recycling bin."
+    };
+
+    const fileInput = document.getElementById("fileInput");
+    const camInput = document.getElementById("camInput");
+    const dropzone = document.getElementById("dropzone");
+    const dropHint = document.getElementById("dropHint");
+    const preview = document.getElementById("preview");
+    const scanBtn = document.getElementById("scanBtn");
+    const errorBox = document.getElementById("errorBox");
+    const statusPill = document.getElementById("statusPill");
+    const emptyState = document.getElementById("emptyState");
+    const resultBox = document.getElementById("resultBox");
+
+    let selectedBlob = null;
+    let deferredPrompt = null;
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById("installBtn").classList.remove("hide");
+    });
+    document.getElementById("installBtn").addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      document.getElementById("installBtn").classList.add("hide");
+    });
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const loaded = data.models || [];
+        document.getElementById("stResnet").textContent = loaded.includes("resnet50") ? "Live" : "Not loaded";
+        document.getElementById("stVit").textContent = loaded.includes("vit") ? "Live" : "Optional";
+        if (loaded.length > 0) {
+          statusPill.className = "pill";
+          statusPill.innerHTML = `<span class="dot"></span>Ready (${loaded.join(" + ")})`;
+        } else {
+          statusPill.className = "pill warn";
+          statusPill.innerHTML = `<span class="dot"></span>No model loaded`;
+        }
+      } catch {
+        statusPill.className = "pill warn";
+        statusPill.innerHTML = `<span class="dot"></span>Offline`;
+      }
+    }
+    checkHealth();
+
+    async function resizeImage(file, maxDim = 512) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(img.width * scale));
+          c.height = Math.max(1, Math.round(img.height * scale));
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          c.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Resize failed")), "image/jpeg", 0.85);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Invalid image")); };
+        img.src = url;
+      });
+    }
+
+    async function handleFile(file) {
+      if (!file || !file.type.startsWith("image/")) return;
+      errorBox.classList.add("hide");
+      try {
+        selectedBlob = await resizeImage(file);
+        preview.src = URL.createObjectURL(selectedBlob);
+        preview.classList.remove("hide");
+        dropHint.classList.add("hide");
+        scanBtn.disabled = false;
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove("hide");
+      }
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("over"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("over"));
+    dropzone.addEventListener("drop", (e) => { e.preventDefault(); dropzone.classList.remove("over"); handleFile(e.dataTransfer.files[0]); });
+    fileInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
+    camInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
+
+    scanBtn.addEventListener("click", async () => {
+      if (!selectedBlob) return;
+      scanBtn.disabled = true;
+      scanBtn.textContent = "Analyzing...";
+      errorBox.classList.add("hide");
+      try {
+        const fd = new FormData();
+        fd.append("file", selectedBlob, "waste.jpg");
+        const res = await fetch("/predict", { method: "POST", body: fd });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.detail || "Prediction failed");
+        const best = body.results.reduce((a, b) => (b.confidence > a.confidence ? b : a));
+        emptyState.classList.add("hide");
+        resultBox.classList.remove("hide");
+        const lbl = document.getElementById("resLabel");
+        lbl.textContent = best.label;
+        lbl.style.color = COLORS[best.label] || "#1f6b45";
+        document.getElementById("resConf").textContent = (best.confidence * 100).toFixed(1) + "%";
+        document.getElementById("resMeta").textContent =
+          `Model: ${best.model.toUpperCase()} · Runtime: ${best.runtime} · ${best.latency_ms} ms`;
+        document.getElementById("lowConfWarn").classList.toggle("hide", best.confidence >= 0.65);
+        document.getElementById("resTip").textContent = TIPS[best.label] || "";
+        document.getElementById("bars").innerHTML = CLASSES.map((c) => {
+          const pct = ((best.probabilities[c] || 0) * 100).toFixed(1);
+          return `<div>
+            <div class="bar-head"><span>${c}</span><span>${pct}%</span></div>
+            <div class="track"><div class="fill" style="width:${pct}%;background:${COLORS[c]}"></div></div>
+          </div>`;
+        }).join("");
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove("hide");
+      } finally {
+        scanBtn.disabled = false;
+        scanBtn.textContent = "Classify Now";
+      }
+    });
+  </script>
+</body>
+</html>
