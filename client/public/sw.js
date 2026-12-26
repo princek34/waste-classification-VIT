@@ -1,5 +1,13 @@
-const CACHE_NAME = "waste-classifier-shell-v10";
-const SHELL = ["./manifest.webmanifest", "./logo.jpg", "./icon.svg"];
+const CACHE_NAME = "waste-classifier-shell-v11";
+const SHELL = [
+  "./manifest.webmanifest",
+  "./logo.jpg",
+  "./favicon-32.png",
+  "./apple-touch-icon.png",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./icon-512-maskable.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

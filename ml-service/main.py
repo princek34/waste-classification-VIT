@@ -271,6 +271,38 @@ if os.path.isdir(STATIC_DIR):
         app.mount("/categories", StaticFiles(directory=categories_dir), name="categories")
 
 
+def _static_png(filename: str):
+    path = os.path.join(STATIC_DIR, filename)
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    raise HTTPException(status_code=404, detail=f"{filename} not found.")
+
+
+@app.get("/favicon-32.png")
+def pwa_favicon_32():
+    return _static_png("favicon-32.png")
+
+
+@app.get("/apple-touch-icon.png")
+def pwa_apple_icon():
+    return _static_png("apple-touch-icon.png")
+
+
+@app.get("/icon-192.png")
+def pwa_icon_192():
+    return _static_png("icon-192.png")
+
+
+@app.get("/icon-512.png")
+def pwa_icon_512():
+    return _static_png("icon-512.png")
+
+
+@app.get("/icon-512-maskable.png")
+def pwa_icon_512_maskable():
+    return _static_png("icon-512-maskable.png")
+
+
 @app.get("/logo.jpg")
 def pwa_logo():
     path = os.path.join(STATIC_DIR, "logo.jpg")
